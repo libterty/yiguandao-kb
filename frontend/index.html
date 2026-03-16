@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>道輝 — 一貫道知識庫</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .msg-user   { background: #e8f5e9; align-self: flex-end; }
+    .msg-bot    { background: #f3f4f6; align-self: flex-start; }
+    .msg-bubble { max-width: 80%; padding: 0.75rem 1rem; border-radius: 1rem; margin: 0.25rem 0; }
+    #chat-box   { scrollbar-width: thin; }
+    .typing-dot { animation: blink 1.2s infinite; }
+    .typing-dot:nth-child(2) { animation-delay: 0.2s; }
+    .typing-dot:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes blink { 0%,80%,100% { opacity:0 } 40% { opacity:1 } }
+  </style>
+</head>
+<body class="bg-amber-50 min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="bg-amber-800 text-amber-50 px-6 py-4 flex items-center gap-3 shadow-md">
+    <div class="text-3xl">☯</div>
+    <div>
+      <h1 class="text-xl font-bold tracking-wide">道輝 — 一貫道知識庫</h1>
+      <p class="text-xs opacity-75">內部典籍智慧問答系統</p>
+    </div>
+    <div class="ml-auto flex gap-2 items-center">
+      <span id="login-status" class="text-xs opacity-70">未登入</span>
+      <button id="login-btn" onclick="showLogin()"
+        class="px-3 py-1 bg-amber-600 hover:bg-amber-500 rounded text-sm transition">登入</button>
+    </div>
+  </header>
+
+  <!-- Main Layout -->
+  <div class="flex flex-1 overflow-hidden">
+
+    <!-- Sidebar -->
+    <aside class="w-64 bg-amber-100 border-r border-amber-200 p-4 hidden md:block">
+      <h2 class="font-semibold text-amber-900 mb-3 text-sm">常見問題</h2>
+      <ul class="space-y-2 text-sm text-amber-800">
+        <li><button onclick="askQuestion('什麼是三寶？')" class="text-left hover:text-amber-600 transition w-full">什麼是三寶？</button></li>
+        <li><button onclick="askQuestion('十條大願的內容是什麼？')" class="text-left hover:text-amber-600 transition w-full">十條大願的內容</button></li>
+        <li><button onclick="askQuestion('辦道的意義是什麼？')" class="text-left hover:text-amber-600 transition w-full">辦道的意義</button></li>
+        <li><button onclick="askQuestion('一貫道五教同源的思想')" class="text-left hover:text-amber-600 transition w-full">五教同源思想</button></li>
+        <li><button onclick="askQuestion('清口的修行意義')" class="text-left hover:text-amber-600 transition w-full">清口的修行意義</button></li>
+      </ul>
+
+      <div class="mt-6">
+        <h2 class="font-semibold text-amber-900 mb-3 text-sm">文件上傳</h2>
+        <label class="block cursor-pointer">
+          <div class="border-2 border-dashed border-amber-300 rounded-lg p-3 text-center text-xs text-amber-600 hover:border-amber-500 transition">
+            點擊上傳 PDF/DOCX<br/><span class="opacity-60">最大 50MB</span>
+          </div>
+          <input id="file-input" type="file" accept=".pdf,.docx,.doc" class="hidden" onchange="uploadFile(event)" />
+        </label>
+        <div id="upload-status" class="text-xs mt-2 text-amber-700 hidden"></div>
+      </div>
+    </aside>
+
+    <!-- Chat Area -->
+    <main class="flex-1 flex flex-col overflow-hidden">
+      <div id="chat-box" class="flex-1 overflow-y-auto p-6 flex flex-col gap-2">
+        <!-- Welcome message -->
+        <div class="msg-bubble msg-bot shadow-sm">
+          <p class="text-gray-800">南無阿彌陀佛，歡迎來到道輝知識庫。</p>
+          <p class="text-gray-600 text-sm mt-1">您可以詢問有關一貫道教義、典籍內容或修行方法的問題。</p>
+        </div>
+      </div>
+
+      <!-- Sources bar -->
+      <div id="sources-bar" class="hidden px-6 py-2 bg-amber-100 border-t border-amber-200 text-xs text-amber-700">
+        <strong>參考來源：</strong><span id="sources-content"></span>
+      </div>
+
+      <!-- Input Area -->
+      <div class="border-t border-amber-200 bg-white px-6 py-4">
+        <div class="flex gap-3 max-w-4xl mx-auto">
+          <textarea
+            id="question-input"
+            rows="2"
+            placeholder="請輸入您的問題…"
+            class="flex-1 resize-none border border-amber-300 rounded-xl px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400 bg-amber-50"
+          ></textarea>
+          <button
+            id="send-btn"
+            onclick="sendMessage()"
+            class="px-5 py-2 bg-amber-700 hover:bg-amber-600 text-white rounded-xl text-sm font-medium transition disabled:opacity-50"
+          >發送</button>
+        </div>
+        <p class="text-xs text-center text-amber-500 mt-2">本系統僅供內部研究使用</p>
+      </div>
+    </main>
+  </div>
+
+  <!-- Login Modal -->
+  <div id="login-modal" class="fixed inset-0 bg-black/50 hidden flex items-center justify-center z-50">
+    <div class="bg-white rounded-2xl p-8 w-80 shadow-2xl">
+      <h2 class="text-lg font-bold text-amber-900 mb-4">登入系統</h2>
+      <input id="username" type="text" placeholder="用戶名" class="w-full border rounded-lg px-3 py-2 mb-3 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400" />
+      <input id="password" type="password" placeholder="密碼" class="w-full border rounded-lg px-3 py-2 mb-4 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+        onkeydown="if(event.key==='Enter') login()" />
+      <div id="login-error" class="text-red-500 text-xs mb-2 hidden"></div>
+      <div class="flex gap-2">
+        <button onclick="login()" class="flex-1 bg-amber-700 hover:bg-amber-600 text-white py-2 rounded-lg text-sm transition">登入</button>
+        <button onclick="hideLogin()" class="flex-1 border py-2 rounded-lg text-sm text-gray-600 hover:bg-gray-50 transition">取消</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const API_BASE = '';
+  let authToken = localStorage.getItem('token') || '';
+  let sessionId = 'session_' + Math.random().toString(36).slice(2);
+
+  // ── Auth ────────────────────────────────────────
+  function showLogin() { document.getElementById('login-modal').classList.remove('hidden'); }
+  function hideLogin() { document.getElementById('login-modal').classList.add('hidden'); }
+
+  async function login() {
+    const username = document.getElementById('username').value;
+    const password = document.getElementById('password').value;
+    const form = new URLSearchParams({ username, password });
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/token`, { method: 'POST', body: form });
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      authToken = data.access_token;
+      localStorage.setItem('token', authToken);
+      document.getElementById('login-status').textContent = `已登入：${username}`;
+      document.getElementById('login-btn').textContent = '登出';
+      document.getElementById('login-btn').onclick = logout;
+      hideLogin();
+    } catch (e) {
+      document.getElementById('login-error').textContent = '用戶名或密碼錯誤';
+      document.getElementById('login-error').classList.remove('hidden');
+    }
+  }
+
+  function logout() {
+    authToken = '';
+    localStorage.removeItem('token');
+    document.getElementById('login-status').textContent = '未登入';
+    document.getElementById('login-btn').textContent = '登入';
+    document.getElementById('login-btn').onclick = showLogin;
+  }
+
+  // ── Chat ────────────────────────────────────────
+  function askQuestion(q) {
+    document.getElementById('question-input').value = q;
+    sendMessage();
+  }
+
+  function addMessage(content, role) {
+    const box = document.getElementById('chat-box');
+    const div = document.createElement('div');
+    div.className = `msg-bubble ${role === 'user' ? 'msg-user' : 'msg-bot'} shadow-sm`;
+    div.id = role === 'bot' ? 'bot-msg-' + Date.now() : '';
+    div.textContent = content;
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+    return div;
+  }
+
+  function showTyping() {
+    const box = document.getElementById('chat-box');
+    const div = document.createElement('div');
+    div.id = 'typing-indicator';
+    div.className = 'msg-bubble msg-bot shadow-sm flex gap-1 items-center';
+    div.innerHTML = '<span class="typing-dot w-2 h-2 bg-amber-400 rounded-full inline-block"></span>'.repeat(3);
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function removeTyping() {
+    document.getElementById('typing-indicator')?.remove();
+  }
+
+  async function sendMessage() {
+    if (!authToken) { showLogin(); return; }
+    const input = document.getElementById('question-input');
+    const question = input.value.trim();
+    if (!question) return;
+
+    input.value = '';
+    document.getElementById('send-btn').disabled = true;
+    document.getElementById('sources-bar').classList.add('hidden');
+
+    addMessage(question, 'user');
+    showTyping();
+
+    try {
+      const res = await fetch(`${API_BASE}/api/chat/query`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ question, session_id: sessionId }),
+      });
+
+      if (!res.ok) {
+        const err = await res.json();
+        removeTyping();
+        addMessage(`⚠️ ${err.detail || '發生錯誤'}`, 'bot');
+        return;
+      }
+
+      removeTyping();
+      const botDiv = addMessage('', 'bot');
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            const token = line.slice(6);
+            if (token === '[DONE]') break;
+            if (token.startsWith('[ERROR]')) { botDiv.textContent = token; break; }
+            botDiv.textContent += token;
+            document.getElementById('chat-box').scrollTop = document.getElementById('chat-box').scrollHeight;
+          }
+        }
+      }
+    } catch (e) {
+      removeTyping();
+      addMessage('⚠️ 連線失敗，請確認系統運行中', 'bot');
+    } finally {
+      document.getElementById('send-btn').disabled = false;
+    }
+  }
+
+  // ── File Upload ─────────────────────────────────
+  async function uploadFile(event) {
+    if (!authToken) { showLogin(); return; }
+    const file = event.target.files[0];
+    if (!file) return;
+    const status = document.getElementById('upload-status');
+    status.textContent = `上傳中：${file.name}…`;
+    status.classList.remove('hidden');
+
+    const form = new FormData();
+    form.append('file', file);
+
+    try {
+      const res = await fetch(`${API_BASE}/api/documents/upload`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${authToken}` },
+        body: form,
+      });
+      const data = await res.json();
+      if (res.ok) {
+        status.textContent = `✅ ${data.filename} 已匯入（${data.chunks} 個段落）`;
+        status.className = 'text-xs mt-2 text-green-700';
+      } else {
+        status.textContent = `❌ ${data.detail}`;
+        status.className = 'text-xs mt-2 text-red-600';
+      }
+    } catch (e) {
+      status.textContent = '❌ 上傳失敗';
+    }
+    event.target.value = '';
+  }
+
+  // Check existing token
+  if (authToken) {
+    document.getElementById('login-status').textContent = '已登入';
+    document.getElementById('login-btn').textContent = '登出';
+    document.getElementById('login-btn').onclick = logout;
+  }
+</script>
+</body>
+</html>
