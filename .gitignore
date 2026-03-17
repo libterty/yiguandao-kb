@@ -53,6 +53,9 @@ data/processed/*
 *.key
 *.secret
 
+### --- 規劃文件 --- ###
+.planning/*
+
 ### --- 編輯器與系統相關 --- ###
 .vscode/
 .idea/
