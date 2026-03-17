@@ -1,5 +1,8 @@
 """Phase 4 — Security Guardrail
 統一安全檢查入口，整合 InjectionDetector + ContentFilter。
+
+實作 IInputValidator 與 IOutputSanitizer 介面，
+ChatService 透過介面依賴，不直接引入此具體類別。
 """
 from __future__ import annotations
 
@@ -7,12 +10,10 @@ from dataclasses import dataclass
 
 from loguru import logger
 
+from src.core.exceptions import SecurityError  # 集中管理例外
+from src.core.interfaces.security import IInputValidator, IOutputSanitizer
 from .content_filter import ContentFilter
 from .injection_detector import InjectionDetector, ThreatLevel
-
-
-class SecurityError(Exception):
-    """當請求被安全層封鎖時拋出此例外。"""
 
 
 @dataclass
@@ -31,7 +32,7 @@ class GuardrailResult:
     audit_events: list[str]
 
 
-class SecurityGuardrail:
+class SecurityGuardrail(IInputValidator, IOutputSanitizer):
     """統一安全檢查入口，所有 API 請求都必須通過此關卡。
 
     輸入檢查流程（check_input）：

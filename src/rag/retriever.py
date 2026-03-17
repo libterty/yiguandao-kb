@@ -1,37 +1,26 @@
-"""Phase 2 — Milvus Vector Retriever"""
+"""Phase 2 — Milvus Vector Retriever
+
+實作 IVectorRetriever 介面，HybridSearchEngine 透過介面依賴此類別。
+
+SearchResult 值物件已移至 src/core/domain/search_result.py，
+此處保留 re-export 以維持向後相容。
+"""
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
 
 from pymilvus import Collection, connections, utility
 from loguru import logger
 
+from src.core.domain.search_result import SearchResult  # noqa: F401（re-export）
+from src.core.interfaces.retriever import IVectorRetriever
+
 COLLECTION_NAME = os.getenv("MILVUS_COLLECTION", "yiguandao_kb")
 DEFAULT_TOP_K = 10
-# 查詢時要從 Milvus 取回的欄位列表（不含 embedding，避免回傳大量浮點數）
 OUTPUT_FIELDS = ["chunk_id", "doc_hash", "source", "section", "content", "token_count"]
 
 
-@dataclass
-class SearchResult:
-    """單筆向量搜索結果。
-
-    Attributes:
-        chunk_id: 切塊唯一識別碼
-        content:  切塊原文內容
-        source:   來源文件路徑
-        section:  所屬章節名稱
-        score:    與查詢向量的相似度分數（Inner Product，越高越相近）
-    """
-    chunk_id: str
-    content: str
-    source: str
-    section: str
-    score: float
-
-
-class MilvusRetriever:
+class MilvusRetriever(IVectorRetriever):
     """Milvus 向量搜索器，負責密集向量（Dense）檢索。
 
     查詢時將問題向量與所有已存切塊比對，回傳最相似的 top-k 筆。
@@ -75,10 +64,10 @@ class MilvusRetriever:
             entity = hit.entity
             hits.append(
                 SearchResult(
-                    chunk_id=entity.get("chunk_id") or "",
-                    content=entity.get("content") or "",
-                    source=entity.get("source") or "",
-                    section=entity.get("section") or "",
+                    chunk_id=str(entity.get("chunk_id") or ""),
+                    content=str(entity.get("content") or ""),
+                    source=str(entity.get("source") or ""),
+                    section=str(entity.get("section") or ""),
                     score=float(hit.score),
                 )
             )

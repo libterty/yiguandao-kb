@@ -1,5 +1,7 @@
 """Phase 2 — Hybrid Search (Dense Vector + BM25 Sparse)
 使用 Reciprocal Rank Fusion (RRF) 合併兩路結果。
+
+實作 ISearchEngine 介面，ChatService 透過介面依賴此類別。
 """
 from __future__ import annotations
 
@@ -8,7 +10,9 @@ from collections import defaultdict
 from rank_bm25 import BM25Okapi
 from loguru import logger
 
-from .retriever import MilvusRetriever, SearchResult
+from src.core.domain.search_result import SearchResult
+from src.core.interfaces.retriever import IVectorRetriever
+from src.core.interfaces.search import ISearchEngine
 
 
 def _tokenize_zh(text: str) -> list[str]:
@@ -25,7 +29,7 @@ def _tokenize_zh(text: str) -> list[str]:
         return list(text)
 
 
-class HybridSearchEngine:
+class HybridSearchEngine(ISearchEngine):
     """混合搜索引擎，結合向量搜索（Dense）與 BM25 關鍵字搜索（Sparse）。
 
     工作流程：
@@ -44,7 +48,7 @@ class HybridSearchEngine:
 
     def __init__(
         self,
-        retriever: MilvusRetriever,
+        retriever: IVectorRetriever,
         dense_top_k: int = 20,
         final_top_k: int = 5,
     ) -> None:

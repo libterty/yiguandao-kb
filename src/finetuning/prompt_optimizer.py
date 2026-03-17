@@ -1,11 +1,12 @@
 """Phase 3 — Prompt Optimizer
 注入一貫道術語定義以提升 LLM 理解準確度。
 預留 LoRA fine-tuning 接口。
+
+實作 IQueryEnhancer 介面，ChatService 透過介面依賴，不直接引入此類別。
 """
 from __future__ import annotations
 
-import re
-
+from src.core.interfaces.query_enhancer import IQueryEnhancer
 from .glossary import ALIAS_MAP, YIGUANDAO_GLOSSARY
 
 # 術語補充說明的前言模板，插入 System Prompt 前
@@ -15,7 +16,7 @@ _GLOSSARY_PREAMBLE = """【一貫道術語補充說明】
 """
 
 
-class PromptOptimizer:
+class PromptOptimizer(IQueryEnhancer):
     """查詢優化器，兩層優化策略：
 
     1. Query Normalization（查詢正規化）

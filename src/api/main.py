@@ -14,7 +14,7 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from .models.database import create_tables
+from src.infrastructure.persistence.database import create_tables
 from .routers import auth, chat, documents
 
 # ---- Rate Limiter -------------------------------------------------- #

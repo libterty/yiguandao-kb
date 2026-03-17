@@ -12,7 +12,8 @@ from passlib.context import CryptContext
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from .models.database import User, get_db
+from src.infrastructure.persistence.models import User
+from src.api.dependencies import get_db
 
 # JWT 簽名密鑰（務必在正式環境中替換為隨機 32 字元以上的字串）
 SECRET_KEY = os.getenv("SECRET_KEY", "CHANGE_ME_IN_PRODUCTION_USE_RANDOM_32_CHARS")
