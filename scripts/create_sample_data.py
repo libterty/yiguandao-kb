@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """生成範例一貫道典籍 DOCX 文件，放入 data/raw/ 供測試匯入使用。
 
+此腳本會產生四份仿真的一貫道典籍文件，
+讓開發者無需真實典籍也能測試完整的 RAG 匯入與問答流程。
+
 產生四份文件：
-  1. 基礎教義總覽.docx   — 三寶、求道儀式、五教同源
-  2. 十條大願詳解.docx   — 十條大願逐條說明
-  3. 修行方法指引.docx   — 清口、功課、五常實踐
-  4. 道場規範手冊.docx   — 佛堂禮儀、道親倫理
+  1. 基礎教義總覽.docx   — 天道概說、三寶要義、求道儀式、五教同源
+  2. 十條大願詳解.docx   — 十條大願逐條說明與發願意義
+  3. 修行方法指引.docx   — 日課功課、清口素食、五常實踐、三省吾身
+  4. 道場規範手冊.docx   — 佛堂介紹、進入禮儀、活動規範、壇主職責
 
 Usage:
     python3.11 scripts/create_sample_data.py
@@ -18,6 +21,7 @@ import os
 import sys
 from pathlib import Path
 
+# 將專案根目錄加入 Python 路徑
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from docx import Document
@@ -25,23 +29,32 @@ from docx.shared import Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 
 
+# ── 輔助函式 ──────────────────────────────────────────────────────────
+
 def _heading(doc: Document, text: str, level: int = 1) -> None:
+    """新增章節標題段落（靠左對齊）。"""
     p = doc.add_heading(text, level=level)
     p.alignment = WD_ALIGN_PARAGRAPH.LEFT
 
 
 def _body(doc: Document, text: str) -> None:
+    """新增正文段落（段後留 6pt 間距）。"""
     p = doc.add_paragraph(text)
     p.paragraph_format.space_after = Pt(6)
 
 
 def _divider(doc: Document) -> None:
+    """新增分隔線（用於視覺區隔）。"""
     doc.add_paragraph("─" * 40)
 
 
 # ── 文件一：基礎教義總覽 ───────────────────────────────────────────────
 
 def create_doc_basic_teachings(output_dir: Path) -> Path:
+    """生成「基礎教義總覽」文件。
+
+    涵蓋主題：天道概說、三寶要義、求道儀式、五教同源。
+    """
     doc = Document()
     doc.add_heading("一貫道基礎教義總覽", 0)
     _body(doc, "本文件為一貫道入門道親修習之基礎參考資料，內容涵蓋三寶要義、求道儀式說明及五教同源思想。")
@@ -84,11 +97,16 @@ def create_doc_basic_teachings(output_dir: Path) -> Path:
 # ── 文件二：十條大願詳解 ───────────────────────────────────────────────
 
 def create_doc_ten_vows(output_dir: Path) -> Path:
+    """生成「十條大願詳解」文件。
+
+    涵蓋主題：十條大願全文、逐條說明、發願意義。
+    """
     doc = Document()
     doc.add_heading("十條大願詳解", 0)
     _body(doc, "十條大願係一貫道道親求道時所立之誓願，為修行之根本規範。每位道親應銘記於心，身體力行，以完成修道之志。")
 
     _heading(doc, "十條大願全文")
+    # 每條願以 tuple 形式定義：(條目名稱, 簡短標題, 詳細說明)
     vows = [
         ("第一願", "不背師", "道親應對引渡自己求道之引保師及點傳師，恆持尊重恭敬之心，不可因任何原因背叛師恩。師者，傳道解惑之人，天命師承乃神聖之傳承，背師即是背天。"),
         ("第二願", "不背道", "道者，天地萬物之本源。道親既已求得天道，應珍惜此份因緣，不可輕易捨棄或對道義有所疑惑動搖。"),
@@ -118,6 +136,10 @@ def create_doc_ten_vows(output_dir: Path) -> Path:
 # ── 文件三：修行方法指引 ───────────────────────────────────────────────
 
 def create_doc_practice_guide(output_dir: Path) -> Path:
+    """生成「修行方法指引」文件。
+
+    涵蓋主題：日課功課、清口素食、五常實踐、三省吾身。
+    """
     doc = Document()
     doc.add_heading("修行方法指引", 0)
     _body(doc, "本文件提供一貫道道親在日常生活中實踐修行之具體方法，包括功課修持、清口素食、五常實踐及心性修煉。")
@@ -156,6 +178,10 @@ def create_doc_practice_guide(output_dir: Path) -> Path:
 # ── 文件四：道場規範手冊 ───────────────────────────────────────────────
 
 def create_doc_hall_regulations(output_dir: Path) -> Path:
+    """生成「道場規範手冊」文件。
+
+    涵蓋主題：佛堂簡介、進入禮儀、道場活動規範、壇主職責、天恩師德。
+    """
     doc = Document()
     doc.add_heading("道場規範手冊", 0)
     _body(doc, "本手冊說明一貫道道場（佛堂）之基本禮儀規範，以及道親在道場活動中應遵守之行為準則。")
@@ -201,7 +227,7 @@ def create_doc_hall_regulations(output_dir: Path) -> Path:
     return path
 
 
-# ── Main ───────────────────────────────────────────────────────────────
+# ── 主程式 ────────────────────────────────────────────────────────────
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="生成一貫道範例典籍文件")
@@ -213,8 +239,9 @@ def main() -> None:
     args = parser.parse_args()
 
     output_dir = Path(args.output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)  # 目錄不存在時自動建立
 
+    # 各文件的名稱與對應生成函式
     creators = [
         ("基礎教義總覽", create_doc_basic_teachings),
         ("十條大願詳解", create_doc_ten_vows),

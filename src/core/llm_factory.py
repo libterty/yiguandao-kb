@@ -24,7 +24,7 @@ from langchain.schema.language_model import BaseLanguageModel
 from loguru import logger
 
 
-# ── Default model names per provider ──────────────────────────────────
+# ── 各 provider 的預設模型名稱 ──────────────────────────────────────
 _LLM_DEFAULTS = {
     "ollama": "gemma3:12b",
     "grok": "grok-beta",
@@ -36,7 +36,8 @@ _EMBED_DEFAULTS = {
     "openai": "text-embedding-3-large",
 }
 
-# Known embedding dimensions (model → dim)
+# 已知 Embedding 模型的向量維度對應表
+# 若使用的模型不在此表中，會 fallback 到 768 並發出警告
 _EMBED_DIMS: dict[str, int] = {
     "nomic-embed-text": 768,
     "mxbai-embed-large": 1024,
@@ -49,8 +50,14 @@ _EMBED_DIMS: dict[str, int] = {
 
 
 def get_embedding_dim() -> int:
-    """Return the vector dimension for the configured embedding model."""
-    # Explicit override always wins
+    """回傳目前設定的 Embedding 模型的向量維度。
+
+    優先順序：
+        1. EMBEDDING_DIM 環境變數（明確指定，最優先）
+        2. 從 _EMBED_DIMS 查詢 EMBEDDING_MODEL 對應的維度
+        3. 未知模型 fallback 到 768（並輸出警告）
+    """
+    # 明確設定的維度優先
     if explicit := os.getenv("EMBEDDING_DIM"):
         return int(explicit)
 
@@ -59,7 +66,7 @@ def get_embedding_dim() -> int:
     if dim:
         return dim
 
-    # Unknown model — return a safe default and warn
+    # 未知模型，回傳安全預設值
     logger.warning(
         f"Unknown embedding model '{model}'. "
         "Set EMBEDDING_DIM explicitly. Falling back to 768."
@@ -68,24 +75,40 @@ def get_embedding_dim() -> int:
 
 
 def _llm_provider() -> str:
+    """讀取 LLM_PROVIDER 環境變數，預設為 ollama。"""
     return os.getenv("LLM_PROVIDER", "ollama").lower()
 
 
 def _embedding_provider() -> str:
+    """讀取 EMBEDDING_PROVIDER 環境變數。
+
+    若未設定，則跟隨 LLM_PROVIDER：
+        - LLM_PROVIDER=ollama → Embedding 也用 ollama
+        - 其他 LLM provider  → Embedding 用 openai
+    """
     ep = os.getenv("EMBEDDING_PROVIDER", "").lower()
     if ep:
         return ep
-    # default: mirror LLM provider if ollama, otherwise openai
     return "ollama" if _llm_provider() == "ollama" else "openai"
 
 
-# ── LLM builder ───────────────────────────────────────────────────────
+# ── LLM 建構函式 ──────────────────────────────────────────────────────
 
 def build_llm(
     model: str | None = None,
     temperature: float = 0.3,
     streaming: bool = True,
 ) -> BaseLanguageModel:
+    """依環境變數建立對應的 LLM 實例。
+
+    Args:
+        model:       模型名稱（None 表示使用環境變數或預設值）
+        temperature: 生成溫度（0.0-1.0，越低越穩定）
+        streaming:   是否啟用串流輸出
+
+    Returns:
+        LangChain 相容的 BaseLanguageModel 實例
+    """
     provider = _llm_provider()
     model = model or os.getenv("LLM_MODEL", _LLM_DEFAULTS.get(provider, "gemma3:12b"))
 
@@ -100,6 +123,7 @@ def build_llm(
 
 
 def _build_ollama_llm(model: str, temperature: float, streaming: bool):
+    """建立 Ollama 本機 LLM（不需要 API Key，在本機執行）。"""
     from langchain_ollama import ChatOllama
 
     base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
@@ -108,11 +132,12 @@ def _build_ollama_llm(model: str, temperature: float, streaming: bool):
         model=model,
         base_url=base_url,
         temperature=temperature,
-        # Ollama streaming works via astream() natively
+        # Ollama 的串流透過 astream() 原生支援
     )
 
 
 def _build_grok_llm(model: str, temperature: float, streaming: bool):
+    """建立 xAI Grok LLM（使用 OpenAI 相容 API，需要 GROK_API_KEY）。"""
     from langchain_openai import ChatOpenAI
 
     api_key = os.getenv("GROK_API_KEY")
@@ -123,22 +148,31 @@ def _build_grok_llm(model: str, temperature: float, streaming: bool):
     return ChatOpenAI(
         model=model,
         api_key=api_key,
-        base_url="https://api.x.ai/v1",
+        base_url="https://api.x.ai/v1",  # xAI 的 OpenAI 相容端點
         temperature=temperature,
         streaming=streaming,
     )
 
 
 def _build_openai_llm(model: str, temperature: float, streaming: bool):
+    """建立 OpenAI LLM（需要 OPENAI_API_KEY 環境變數）。"""
     from langchain_openai import ChatOpenAI
 
     logger.info(f"[LLMFactory] OpenAI LLM — model={model}")
     return ChatOpenAI(model=model, temperature=temperature, streaming=streaming)
 
 
-# ── Embedding builder ─────────────────────────────────────────────────
+# ── Embedding 建構函式 ────────────────────────────────────────────────
 
 def build_embedder(model: str | None = None) -> Embeddings:
+    """依環境變數建立對應的 Embedding 模型實例。
+
+    Args:
+        model: Embedding 模型名稱（None 表示使用環境變數或預設值）
+
+    Returns:
+        LangChain 相容的 Embeddings 實例
+    """
     provider = _embedding_provider()
     model = model or os.getenv(
         "EMBEDDING_MODEL", _EMBED_DEFAULTS.get(provider, "nomic-embed-text")
@@ -153,6 +187,7 @@ def build_embedder(model: str | None = None) -> Embeddings:
 
 
 def _build_ollama_embedder(model: str) -> Embeddings:
+    """建立 Ollama 本機 Embedding 模型（預設使用 nomic-embed-text，768 維）。"""
     from langchain_ollama import OllamaEmbeddings
 
     base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
@@ -161,6 +196,7 @@ def _build_ollama_embedder(model: str) -> Embeddings:
 
 
 def _build_openai_embedder(model: str) -> Embeddings:
+    """建立 OpenAI Embedding 模型（需要 OPENAI_API_KEY 環境變數）。"""
     from langchain_openai import OpenAIEmbeddings
 
     logger.info(f"[LLMFactory] OpenAI Embeddings — model={model}")
