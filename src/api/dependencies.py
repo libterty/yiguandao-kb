@@ -26,6 +26,7 @@ from src.infrastructure.llm.openai_provider import OpenAIProvider
 from src.infrastructure.llm.registry import LLMProviderRegistry
 from src.infrastructure.persistence.database import AsyncSessionLocal
 from src.infrastructure.repositories.document_repository import SQLAlchemyDocumentRepository
+from src.infrastructure.repositories.session_repository import SQLAlchemyChatSessionRepository
 from src.infrastructure.repositories.user_repository import SQLAlchemyUserRepository
 
 
@@ -66,6 +67,12 @@ async def get_document_repo(
     db: DbDep,
 ) -> SQLAlchemyDocumentRepository:
     return SQLAlchemyDocumentRepository(db)
+
+
+async def get_session_repo(
+    db: DbDep,
+) -> SQLAlchemyChatSessionRepository:
+    return SQLAlchemyChatSessionRepository(db)
 
 
 # ── Auth Service（每 request 建立）────────────────────────────────────

@@ -17,14 +17,16 @@ from fastapi.responses import StreamingResponse
 from loguru import logger
 
 from src.api.auth import get_current_user
-from src.api.dependencies import get_chat_service
+from src.api.dependencies import get_chat_service, get_session_repo
 from src.application.dto.chat_dto import ChatRequestDTO, ChatResponseDTO, SourceDocumentDTO
 from src.application.services.chat_service import ChatService
 from src.core.exceptions import SecurityError
+from src.infrastructure.repositories.session_repository import SQLAlchemyChatSessionRepository
 
 router = APIRouter(prefix="/api/chat", tags=["Chat"])
 
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
+SessionRepoDep = Annotated[SQLAlchemyChatSessionRepository, Depends(get_session_repo)]
 
 
 @router.post("/query")
@@ -32,6 +34,7 @@ async def chat_query(
     request: ChatRequestDTO,
     current_user=Depends(get_current_user),
     chat_service: ChatServiceDep = None,
+    session_repo: SessionRepoDep = None,
 ):
     """串流問答端點（Server-Sent Events）。
 
@@ -43,7 +46,7 @@ async def chat_query(
     async def event_stream():
         try:
             async for token in chat_service.stream_answer(
-                request.question, session_id
+                request.question, session_id, session_repo
             ):
                 yield f"data: {token}\n\n"
             yield "data: [DONE]\n\n"
@@ -61,13 +64,14 @@ async def chat_query_sync(
     request: ChatRequestDTO,
     current_user=Depends(get_current_user),
     chat_service: ChatServiceDep = None,
+    session_repo: SessionRepoDep = None,
 ):
     """非串流問答端點（等待完整回答後一次回傳）。"""
     session_id = request.session_id or str(uuid.uuid4())
 
     try:
         tokens: list[str] = []
-        async for token in chat_service.stream_answer(request.question, session_id):
+        async for token in chat_service.stream_answer(request.question, session_id, session_repo):
             tokens.append(token)
     except SecurityError as e:
         raise HTTPException(status_code=400, detail=str(e))

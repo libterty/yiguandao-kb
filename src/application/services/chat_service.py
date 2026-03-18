@@ -8,7 +8,7 @@
 """
 from __future__ import annotations
 
-from typing import AsyncIterator, Callable
+from typing import TYPE_CHECKING, AsyncIterator, Callable
 
 from langchain.memory import ConversationBufferWindowMemory
 from langchain.schema import AIMessage, HumanMessage, SystemMessage
@@ -18,6 +18,9 @@ from src.core.domain.search_result import SearchResult
 from src.core.interfaces.query_enhancer import IQueryEnhancer
 from src.core.interfaces.search import ISearchEngine
 from src.core.interfaces.security import IInputValidator, IOutputSanitizer
+
+if TYPE_CHECKING:
+    from src.infrastructure.repositories.session_repository import SQLAlchemyChatSessionRepository
 
 # System Prompt 定義助理角色與行為約束
 _SYSTEM_PROMPT = """你是一位熟悉一貫道教義的智慧助理，名為「道輝」。
@@ -63,13 +66,17 @@ class ChatService:
         self._memories: dict[str, ConversationBufferWindowMemory] = {}
 
     async def stream_answer(
-        self, question: str, session_id: str = "default"
+        self,
+        question: str,
+        session_id: str = "default",
+        session_repo: SQLAlchemyChatSessionRepository | None = None,
     ) -> AsyncIterator[str]:
         """執行完整 RAG 問答流程，以 async generator 串流回傳 token。
 
         Args:
-            question:   已通過 DTO 驗證的使用者問題
-            session_id: 對話 session 識別碼
+            question:     已通過 DTO 驗證的使用者問題
+            session_id:   對話 session 識別碼
+            session_repo: DB session repository，用於持久化對話歷史並在重啟後重建記憶
 
         Yields:
             LLM 逐 token 輸出（已過輸出過濾）
@@ -89,6 +96,11 @@ class ChatService:
 
         # 5. 組裝訊息列表（含對話歷史）
         memory = self._get_memory(session_id)
+
+        # 若 in-memory 為空且有 DB repo，從 DB 重建對話記憶（container 重啟後）
+        if session_repo is not None and not memory.chat_memory.messages:
+            await self._restore_memory_from_db(memory, session_id, session_repo)
+
         history = memory.load_memory_variables({}).get("history", "")
         messages = [SystemMessage(content=_SYSTEM_PROMPT.format(context=context))]
         if history:
@@ -103,8 +115,13 @@ class ChatService:
             safe_token = self._output_sanitizer.sanitize_output(token)
             yield safe_token
 
-        # 7. 儲存對話記憶
+        # 7. 儲存對話記憶（in-memory + DB）
         memory.save_context({"input": question}, {"output": full_response})
+        if session_repo is not None:
+            await session_repo.ensure_session(session_id)
+            await session_repo.save_message(session_id, "user", question)
+            await session_repo.save_message(session_id, "assistant", full_response)
+
         logger.info(
             f"[ChatService] session={session_id} "
             f"q_len={len(question)} a_len={len(full_response)}"
@@ -119,6 +136,22 @@ class ChatService:
             {"source": r.source, "section": r.section, "score": round(r.score, 4)}
             for r in results
         ]
+
+    async def _restore_memory_from_db(
+        self,
+        memory: ConversationBufferWindowMemory,
+        session_id: str,
+        session_repo: SQLAlchemyChatSessionRepository,
+    ) -> None:
+        """從 DB 載入近期對話歷史，重建 in-memory 記憶（container 重啟後使用）。"""
+        rows = await session_repo.get_recent_messages(session_id, limit=self._memory_window * 2)
+        for role, content in rows:
+            if role == "user":
+                memory.chat_memory.add_user_message(content)
+            else:
+                memory.chat_memory.add_ai_message(content)
+        if rows:
+            logger.info(f"[ChatService] session={session_id} restored {len(rows)} messages from DB")
 
     def _get_memory(self, session_id: str) -> ConversationBufferWindowMemory:
         """取得或建立指定 session 的對話記憶。"""
