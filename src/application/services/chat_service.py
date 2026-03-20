@@ -8,7 +8,7 @@
 """
 from __future__ import annotations
 
-from typing import AsyncIterator, Callable
+from typing import AsyncIterator, Callable, Any
 
 from langchain.memory import ConversationBufferWindowMemory
 from langchain.schema import AIMessage, HumanMessage, SystemMessage
@@ -16,6 +16,7 @@ from loguru import logger
 
 from src.core.domain.search_result import SearchResult
 from src.core.interfaces.query_enhancer import IQueryEnhancer
+from src.core.interfaces.repository import IChatSessionRepository
 from src.core.interfaces.search import ISearchEngine
 from src.core.interfaces.security import IInputValidator, IOutputSanitizer
 
@@ -40,6 +41,8 @@ class ChatService:
         4. LLM 串流生成 → LLM（透過 ILLMProvider 建立）
         5. 輸出過濾   → IOutputSanitizer
         6. 對話記憶   → ConversationBufferWindowMemory（per session）
+        7. Session 持久化 → IChatSessionRepository（可選）
+        8. 訊息數量限制 → max_messages_per_session
     """
 
     def __init__(
@@ -51,6 +54,9 @@ class ChatService:
         llm,  # BaseLanguageModel（由 ILLMProvider.build_llm() 建立）
         embed_query_fn: Callable[[str], list[float]],
         memory_window: int = 10,
+        session_repo: IChatSessionRepository | None = None,
+        max_messages_per_session: int = 100,
+        db_session_factory: Any | None = None,
     ) -> None:
         self._input_validator = input_validator
         self._output_sanitizer = output_sanitizer
@@ -59,21 +65,57 @@ class ChatService:
         self._llm = llm
         self._embed_query = embed_query_fn
         self._memory_window = memory_window
+        self._session_repo = session_repo
+        self._max_messages = max_messages_per_session
+        self._db_session_factory = db_session_factory
         # per-session 對話記憶（key: session_id）
         self._memories: dict[str, ConversationBufferWindowMemory] = {}
 
     async def stream_answer(
-        self, question: str, session_id: str = "default"
+        self,
+        question: str,
+        session_id: str = "default",
+        user_id: int | None = None,
     ) -> AsyncIterator[str]:
         """執行完整 RAG 問答流程，以 async generator 串流回傳 token。
 
         Args:
             question:   已通過 DTO 驗證的使用者問題
             session_id: 對話 session 識別碼
+            user_id:    發送問題的使用者 ID（用於 Session 持久化）
 
         Yields:
             LLM 逐 token 輸出（已過輸出過濾）
+
+        Raises:
+            HTTPException 429: 已達訊息上限
         """
+        from fastapi import HTTPException, status
+        from src.infrastructure.repositories.chat_session_repository import SQLAlchemyChatSessionRepository
+
+        # 若有 db_session_factory，每次建立新的 session_repo（避免 singleton 持有 DB session）
+        session_repo = self._session_repo
+        _db = None
+        if session_repo is None and self._db_session_factory is not None and user_id is not None:
+            _db = self._db_session_factory()
+            session_repo = SQLAlchemyChatSessionRepository(_db)
+
+        # 0. 若有 session_repo，檢查訊息上限並確保 session 存在
+        if session_repo is not None and user_id is not None:
+            # 確保 Session 存在（第一次問答時自動建立）
+            existing = await session_repo.find_by_session_id(session_id)
+            if not existing:
+                title = question[:50] if question else None
+                await session_repo.create_session(session_id, user_id, title)
+
+            # 檢查訊息上限
+            count = await session_repo.get_message_count(session_id)
+            if count >= self._max_messages:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="已達訊息上限，請開新對話",
+                )
+
         # 1. 安全檢查與輸入清洗（由 IInputValidator 負責）
         clean_input = self._input_validator.check_input(question)
 
@@ -105,6 +147,16 @@ class ChatService:
 
         # 7. 儲存對話記憶
         memory.save_context({"input": question}, {"output": full_response})
+
+        # 8. 持久化訊息至資料庫（user + assistant 各一則）
+        if session_repo is not None and user_id is not None:
+            await session_repo.add_message(session_id, "user", question)
+            await session_repo.increment_message_count(session_id)
+            await session_repo.add_message(session_id, "assistant", full_response)
+            await session_repo.increment_message_count(session_id)
+            if self._db_session_factory is not None and self._session_repo is None:
+                await _db.close()
+
         logger.info(
             f"[ChatService] session={session_id} "
             f"q_len={len(question)} a_len={len(full_response)}"

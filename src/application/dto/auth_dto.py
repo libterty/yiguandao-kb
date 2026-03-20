@@ -6,8 +6,11 @@ field_validator 加入密碼強度規則。
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+
+from src.application.dto.common import TimestampMixin
 
 
 class UserCreateDTO(BaseModel):
@@ -65,3 +68,31 @@ class UserDTO(BaseModel):
     id: int
     username: str
     role: str
+
+
+class UserUpdatePasswordDTO(BaseModel):
+    """管理員更新使用者密碼的請求 DTO。"""
+
+    new_password: str = Field(min_length=8)
+
+
+class UserListItemDTO(TimestampMixin):
+    """使用者列表項目 DTO（管理員使用）。"""
+
+    id: int
+    username: str
+    role: str
+    max_sessions: int
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+    @field_serializer("created_at")
+    def _ser_created_at(self, v: datetime | None) -> str | None:
+        return self._fmt(v)
+
+
+class UserUpdateMaxSessionsDTO(BaseModel):
+    """管理員更新使用者 Session 上限的請求 DTO。"""
+
+    max_sessions: int = Field(..., ge=1, le=1000, description="最多可建立的 Session 數量")

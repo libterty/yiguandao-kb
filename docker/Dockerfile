@@ -15,8 +15,11 @@ WORKDIR /app
 COPY pyproject.toml .
 COPY src/ ./src/
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir ".[dev]"
+    pip install --no-cache-dir ".[dev]" && \
+    python -m spacy download en_core_web_lg
 COPY frontend/ ./frontend/
+COPY alembic.ini .
+COPY migrations/ ./migrations/
 COPY .env.example .env
 
 EXPOSE 8000

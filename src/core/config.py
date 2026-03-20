@@ -68,6 +68,20 @@ class AppSettings(BaseSettings):
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 480
 
+    # ── Sessions ──────────────────────────────────────────────────────
+    max_messages_per_session: int = 100
+    """每個對話 Session 最多允許的訊息數量"""
+
+    max_sessions_per_user: int = 20
+    """每位使用者最多可建立的 Session 數量（管理員可在後台調整）"""
+
+    # ── Admin Seed ────────────────────────────────────────────────────
+    admin_username: str = "admin"
+    """預設管理員帳號名稱（首次啟動時自動建立）"""
+
+    admin_password: str | None = None
+    """預設管理員密碼（設定後啟動時自動建立管理員帳號）"""
+
     # ── App ───────────────────────────────────────────────────────────
     app_env: str = "development"
     cors_origins: str = "http://localhost:3000"

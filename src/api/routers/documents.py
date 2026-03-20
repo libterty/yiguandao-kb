@@ -19,13 +19,18 @@ from loguru import logger
 
 from src.api.auth import require_role
 from src.api.dependencies import get_document_repo, get_ingestion_service
-from src.application.dto.document_dto import DocumentListItemDTO, UploadResponseDTO
+from src.application.dto.document_dto import (
+    DeleteDocumentResponseDTO,
+    DocumentListItemDTO,
+    ReingestResponseDTO,
+    UploadResponseDTO,
+)
 from src.application.services.ingestion_service import IngestionService
 from src.infrastructure.repositories.document_repository import SQLAlchemyDocumentRepository
 
 router = APIRouter(prefix="/api/documents", tags=["Documents"])
 
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".doc"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".doc", ".pptx"}
 MAX_FILE_SIZE_MB = 50
 
 IngestionServiceDep = Annotated[IngestionService, Depends(get_ingestion_service)]
@@ -97,3 +102,63 @@ async def list_documents(
         )
         for d in docs
     ]
+
+
+@router.delete("/{doc_id}", response_model=DeleteDocumentResponseDTO)
+async def delete_document(
+    doc_id: int,
+    current_user=Depends(require_role("editor", "admin")),
+    ingestion_service: IngestionServiceDep = None,
+):
+    """刪除指定文件及其在向量資料庫中的所有向量。"""
+    result = await ingestion_service.delete_document(doc_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"文件 ID {doc_id} 不存在")
+    return DeleteDocumentResponseDTO(**result)
+
+
+@router.post("/{doc_id}/reingest", response_model=ReingestResponseDTO)
+async def reingest_document(
+    doc_id: int,
+    file: UploadFile = File(...),
+    current_user=Depends(require_role("editor", "admin")),
+    ingestion_service: IngestionServiceDep = None,
+):
+    """以新版文件取代舊版：先刪除舊向量，再匯入新文件。"""
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in ALLOWED_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"不支援的檔案格式: {suffix}")
+
+    delete_result = await ingestion_service.delete_document(doc_id)
+    if delete_result is None:
+        raise HTTPException(status_code=404, detail=f"文件 ID {doc_id} 不存在")
+
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        size = 0
+        while chunk := await file.read(1024 * 1024):
+            size += len(chunk)
+            if size > MAX_FILE_SIZE_MB * 1024 * 1024:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"檔案超過 {MAX_FILE_SIZE_MB}MB 限制",
+                )
+            tmp.write(chunk)
+        tmp_path = Path(tmp.name)
+
+    try:
+        ingest_result = await ingestion_service.ingest_file(tmp_path, current_user.id)
+    except Exception as exc:
+        logger.exception(f"Reingest failed: {exc}")
+        raise HTTPException(status_code=500, detail=f"文件處理失敗: {str(exc)}")
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    return ReingestResponseDTO(
+        document_id=doc_id,
+        filename=file.filename,
+        doc_hash=ingest_result["doc_hash"],
+        pages=ingest_result["pages"],
+        chunks=ingest_result["chunks"],
+        stored=ingest_result["stored"],
+        deleted_chunks=delete_result["deleted_chunks"],
+    )
