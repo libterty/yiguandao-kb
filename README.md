@@ -116,17 +116,24 @@ python3.11 scripts/ingest_documents.py --file data/raw/典籍.pdf
 
 ## Step 5 — 開啟 Web 介面
 
-```
-open http://localhost
-```
-
-預設帳號請先透過 API 建立：
-
 ```bash
-curl -X POST http://localhost/api/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{"username": "admin", "password": "YourPassword123", "role": "admin"}'
+# 聊天介面
+open http://localhost
+
+# 管理員面板（建立使用者、管理文件）
+open http://localhost/admin
 ```
+
+### 預設帳號
+
+系統會在啟動時自動建立初始管理員帳號（可在 `.env` 中設定）：
+
+```dotenv
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=changeme123
+```
+
+首次登入後，可通過管理員面板建立其他使用者帳號。
 
 ---
 
