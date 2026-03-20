@@ -14,14 +14,27 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 
+from src.api.auth import get_current_user
 from src.api.dependencies import get_auth_service
 from src.application.dto.auth_dto import TokenDTO, UserCreateDTO
 from src.application.services.auth_service import AuthService
 from src.core.exceptions import AuthenticationError
+from src.infrastructure.persistence.models import User
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
 
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
+
+
+@router.get("/me")
+async def me(current_user: User = Depends(get_current_user)):
+    """回傳目前登入的使用者資訊。"""
+    return {
+        "id": current_user.id,
+        "username": current_user.username,
+        "role": current_user.role,
+        "max_sessions": current_user.max_sessions,
+    }
 
 
 @router.post("/token", response_model=TokenDTO)

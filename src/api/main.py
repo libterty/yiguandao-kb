@@ -14,8 +14,12 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from src.infrastructure.persistence.database import create_tables
-from .routers import auth, chat, documents
+from src.api.auth import hash_password
+from src.core.config import get_settings
+from src.infrastructure.persistence.database import AsyncSessionLocal
+from src.infrastructure.persistence.migrations import run_migrations
+from src.infrastructure.repositories.user_repository import SQLAlchemyUserRepository
+from .routers import admin, auth, chat, documents, sessions
 
 # ---- Rate Limiter -------------------------------------------------- #
 # 依來源 IP 進行請求頻率限制，防止濫用
@@ -31,9 +35,23 @@ async def lifespan(app: FastAPI):
     啟動時：建立資料庫資料表（若不存在）
     關閉時：執行清理工作
     """
+    settings = get_settings()
     logger.info("🚀 Starting 一貫道知識庫系統...")
-    await create_tables()  # 確保 PostgreSQL 資料表已建立
-    logger.success("✅ Database tables ready")
+    run_migrations()  # 執行 Alembic migration（自動套用所有待執行的版本）
+    logger.success("✅ Database migrations applied")
+
+    # 若 ADMIN_PASSWORD 已設定且目前沒有任何 admin，自動建立初始管理員帳號
+    if settings.admin_password:
+        async with AsyncSessionLocal() as db:
+            repo = SQLAlchemyUserRepository(db)
+            admin_count = await repo.count_by_role("admin")
+            if admin_count == 0:
+                hashed = hash_password(settings.admin_password)
+                await repo.create(settings.admin_username, hashed, "admin")
+                logger.success(
+                    f"✅ 初始管理員帳號已建立：{settings.admin_username}"
+                )
+
     yield
     logger.info("🛑 Shutting down...")
 
@@ -59,7 +77,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE"],
+    allow_methods=["GET", "POST", "DELETE", "PATCH"],
     allow_headers=["*"],
 )
 
@@ -70,10 +88,18 @@ Instrumentator().instrument(app).expose(app, endpoint="/metrics")
 app.include_router(auth.router)        # /api/auth/*
 app.include_router(chat.router)        # /api/chat/*
 app.include_router(documents.router)   # /api/documents/*
+app.include_router(admin.router)       # /api/admin/*
+app.include_router(sessions.router)    # /api/sessions/*
 
 # 掛載前端靜態檔案（若前端目錄存在）
 frontend_path = os.path.join(os.path.dirname(__file__), "..", "..", "frontend")
 if os.path.isdir(frontend_path):
+    # /admin 明確路由（StaticFiles 不會自動對應 admin.html）
+    @app.get("/admin", include_in_schema=False)
+    async def admin_page():
+        from fastapi.responses import FileResponse
+        return FileResponse(os.path.join(frontend_path, "admin.html"))
+
     app.mount("/", StaticFiles(directory=frontend_path, html=True), name="static")
 
 

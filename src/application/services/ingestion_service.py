@@ -74,3 +74,29 @@ class IngestionService:
         }
         logger.success(f"[IngestionService] Done: {result}")
         return result
+
+    async def delete_document(self, document_id: int) -> dict | None:
+        """刪除文件及其在 Milvus 的所有向量。
+
+        Args:
+            document_id: DB 中的文件 ID
+
+        Returns:
+            包含 deleted_chunks（向量刪除數）的字典；
+            文件不存在時回傳 None。
+        """
+        doc = await self._document_repo.find_by_id(document_id)
+        if doc is None:
+            return None
+
+        deleted_chunks = self._vector_repo.delete_by_doc_hash(doc.doc_hash)
+        await self._document_repo.delete(document_id)
+
+        result = {
+            "document_id": document_id,
+            "filename": doc.filename,
+            "doc_hash": doc.doc_hash,
+            "deleted_chunks": deleted_chunks,
+        }
+        logger.success(f"[IngestionService] Deleted: {result}")
+        return result

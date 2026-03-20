@@ -16,15 +16,18 @@ from typing import Annotated, AsyncGenerator
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.application.services.admin_service import AdminService
 from src.application.services.auth_service import AuthService
 from src.application.services.chat_service import ChatService
 from src.application.services.ingestion_service import IngestionService
+from src.application.services.session_service import SessionService
 from src.core.config import AppSettings, get_settings
 from src.infrastructure.llm.grok_provider import GrokProvider
 from src.infrastructure.llm.ollama_provider import OllamaProvider
 from src.infrastructure.llm.openai_provider import OpenAIProvider
 from src.infrastructure.llm.registry import LLMProviderRegistry
 from src.infrastructure.persistence.database import AsyncSessionLocal
+from src.infrastructure.repositories.chat_session_repository import SQLAlchemyChatSessionRepository
 from src.infrastructure.repositories.document_repository import SQLAlchemyDocumentRepository
 from src.infrastructure.repositories.user_repository import SQLAlchemyUserRepository
 
@@ -68,6 +71,13 @@ async def get_document_repo(
     return SQLAlchemyDocumentRepository(db)
 
 
+async def get_chat_session_repo(
+    db: DbDep,
+) -> SQLAlchemyChatSessionRepository:
+    """每 request 建立 ChatSession Repository（依賴 Session）。"""
+    return SQLAlchemyChatSessionRepository(db)
+
+
 # ── Auth Service（每 request 建立）────────────────────────────────────
 
 async def get_auth_service(
@@ -79,6 +89,25 @@ async def get_auth_service(
         secret_key=settings.secret_key,
         algorithm=settings.algorithm,
         expire_minutes=settings.access_token_expire_minutes,
+    )
+
+
+async def get_admin_service(
+    user_repo: Annotated[SQLAlchemyUserRepository, Depends(get_user_repo)],
+) -> AdminService:
+    """建立 AdminService（每 request）。"""
+    return AdminService(user_repo=user_repo)
+
+
+async def get_session_service(
+    session_repo: Annotated[SQLAlchemyChatSessionRepository, Depends(get_chat_session_repo)],
+    settings: Annotated[AppSettings, Depends(get_settings)],
+) -> SessionService:
+    """建立 SessionService（每 request）。"""
+    return SessionService(
+        session_repo=session_repo,
+        max_messages_per_session=settings.max_messages_per_session,
+        max_sessions_per_user=settings.max_sessions_per_user,
     )
 
 
@@ -128,6 +157,8 @@ def _build_chat_service() -> ChatService:
         search_engine=search_engine,
         llm=llm,
         embed_query_fn=embedder.embed_query,
+        db_session_factory=AsyncSessionLocal,
+        max_messages_per_session=settings.max_messages_per_session,
     )
 
 
