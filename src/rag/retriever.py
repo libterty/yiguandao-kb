@@ -51,14 +51,27 @@ class MilvusRetriever(IVectorRetriever):
             nprobe=16       : 搜索向量空間中最近的 16 個 cluster（越大越準但越慢）
         """
         if not self._ready:
+            # 嘗試重新連接（文件匯入後 collection 可能已建立）
+            if utility.has_collection(COLLECTION_NAME):
+                self._collection = Collection(COLLECTION_NAME)
+                self._collection.load()
+                self._ready = True
+                logger.info(f"Milvus collection '{COLLECTION_NAME}' 已就緒（延遲載入）。")
+            else:
+                return []
+        try:
+            results = self._collection.search(
+                data=[query_embedding],
+                anns_field="embedding",
+                param={"metric_type": "IP", "params": {"nprobe": 16}},
+                limit=top_k,
+                output_fields=OUTPUT_FIELDS,
+            )
+        except Exception as e:
+            logger.warning(f"Milvus search failed, resetting collection state: {e}")
+            self._ready = False
+            self._collection = None
             return []
-        results = self._collection.search(
-            data=[query_embedding],
-            anns_field="embedding",
-            param={"metric_type": "IP", "params": {"nprobe": 16}},
-            limit=top_k,
-            output_fields=OUTPUT_FIELDS,
-        )
         hits = []
         for hit in results[0]:
             entity = hit.entity

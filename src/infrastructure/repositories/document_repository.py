@@ -48,6 +48,12 @@ class SQLAlchemyDocumentRepository(IDocumentRepository):
         )
         return result.scalar_one_or_none()
 
+    async def find_by_id(self, document_id: int) -> Document | None:
+        result = await self._session.execute(
+            select(Document).where(Document.id == document_id)
+        )
+        return result.scalar_one_or_none()
+
     async def delete(self, document_id: int) -> bool:
         result = await self._session.execute(
             select(Document).where(Document.id == document_id)

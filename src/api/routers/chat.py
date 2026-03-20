@@ -43,7 +43,7 @@ async def chat_query(
     async def event_stream():
         try:
             async for token in chat_service.stream_answer(
-                request.question, session_id
+                request.question, session_id, user_id=current_user.id
             ):
                 yield f"data: {token}\n\n"
             yield "data: [DONE]\n\n"
@@ -67,7 +67,9 @@ async def chat_query_sync(
 
     try:
         tokens: list[str] = []
-        async for token in chat_service.stream_answer(request.question, session_id):
+        async for token in chat_service.stream_answer(
+            request.question, session_id, user_id=current_user.id
+        ):
             tokens.append(token)
     except SecurityError as e:
         raise HTTPException(status_code=400, detail=str(e))
