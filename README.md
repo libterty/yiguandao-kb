@@ -3,6 +3,8 @@
 基於 RAG（Retrieval-Augmented Generation）架構的一貫道典籍智慧問答系統，支援 PDF/DOCX/PPTX 解析、混合向量搜索（Dense + BM25）、安全防護與 Web 介面。
 預設使用本機 **Ollama + Gemma3:12b**，無需雲端 API 金鑰即可運行。也支援切換至 xAI Grok 等雲端 LLM。
 
+![道輝知識庫介面](static/images/截圖%202026-04-15%20晚上10.11.44.png)
+
 ---
 
 ## 核心特性
