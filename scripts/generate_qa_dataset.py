@@ -31,9 +31,14 @@ from src.ingestion.pdf_parser import DocumentParser
 from src.finetuning.qa_generator import QADatasetGenerator
 
 
+SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".pptx", ".png", ".jpg", ".jpeg"}
+
+
 def main():
     parser = argparse.ArgumentParser(description="QA 資料集生成工具")
-    parser.add_argument("--file", required=True, help="來源 PDF/DOCX 文件路徑")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--file", help="來源單一文件路徑（PDF/DOCX/PPTX）")
+    group.add_argument("--path", help="批次模式：掃描目錄下所有支援格式的文件")
     parser.add_argument(
         "--output",
         default="data/processed/qa_dataset.json",
@@ -47,24 +52,44 @@ def main():
     )
     args = parser.parse_args()
 
-    # Step 1：解析文件，取得純文字內容
+    # 收集要處理的檔案清單
+    if args.file:
+        files = [Path(args.file)]
+    else:
+        base = Path(args.path)
+        files = [f for f in sorted(base.iterdir()) if f.suffix.lower() in SUPPORTED_EXTENSIONS]
+        if not files:
+            print(f"No supported files found in {args.path}")
+            sys.exit(1)
+        print(f"Found {len(files)} files in {args.path}")
+
     doc_parser = DocumentParser()
-    # Step 2：切塊（max_tokens=512，與 RAG 系統匯入時相同設定）
     chunker = SmartChunker(max_tokens=512)
-    # Step 3：初始化 QA 生成器（使用 LLM 生成 QA 對）
     qa_gen = QADatasetGenerator()
 
-    doc = doc_parser.parse(args.file)
-    chunks = chunker.chunk(doc)
-    print(f"Parsed {len(chunks)} chunks from {args.file}")
+    all_pairs = []
+    for f in files:
+        print(f"\n[{files.index(f)+1}/{len(files)}] Processing {f.name} ...")
+        try:
+            doc = doc_parser.parse(str(f))
+            chunks = chunker.chunk(doc)
+            print(f"  → {len(chunks)} chunks")
+            pairs = qa_gen.generate_from_chunks(
+                chunks,
+                num_pairs_per_chunk=args.pairs_per_chunk,
+                output_path=None,
+            )
+            all_pairs.extend(pairs)
+            print(f"  → {len(pairs)} QA pairs generated")
+        except Exception as e:
+            print(f"  [SKIP] {f.name}: {e}")
 
-    # Step 4：對每個切塊生成 QA 對，儲存至 JSON 檔案
-    pairs = qa_gen.generate_from_chunks(
-        chunks,
-        num_pairs_per_chunk=args.pairs_per_chunk,
-        output_path=Path(args.output),
-    )
-    print(f"Generated {len(pairs)} QA pairs → {args.output}")
+    output_path = Path(args.output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    import json
+    with open(output_path, "w", encoding="utf-8") as fh:
+        json.dump(all_pairs, fh, ensure_ascii=False, indent=2)
+    print(f"\nTotal {len(all_pairs)} QA pairs → {output_path}")
 
 
 if __name__ == "__main__":

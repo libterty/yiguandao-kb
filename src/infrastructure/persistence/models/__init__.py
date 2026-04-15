@@ -7,5 +7,12 @@ Alembic autogenerate 只需 import 此 package 即可掃描所有 model。
 from src.infrastructure.persistence.models.user import User
 from src.infrastructure.persistence.models.chat import ChatSession, ChatMessage
 from src.infrastructure.persistence.models.document import Document
+from src.infrastructure.persistence.models.feedback import MessageFeedback
+from src.infrastructure.persistence.models.system_prompt import SystemPrompt
+from src.infrastructure.persistence.models.semantic_cache import SemanticCacheEntry
 
-__all__ = ["User", "ChatSession", "ChatMessage", "Document"]
+__all__ = [
+    "User", "ChatSession", "ChatMessage", "Document",
+    "MessageFeedback", "SystemPrompt", "SemanticCacheEntry",
+]
+

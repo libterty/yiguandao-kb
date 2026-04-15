@@ -47,6 +47,7 @@ def _build_schema(embedding_dim: int) -> CollectionSchema:
         FieldSchema("section", DataType.VARCHAR, max_length=128),
         FieldSchema("content", DataType.VARCHAR, max_length=4096),
         FieldSchema("token_count", DataType.INT32),
+        FieldSchema("page_number", DataType.INT32),   # 來源頁碼（0 表示未知
         FieldSchema("embedding", DataType.FLOAT_VECTOR, dim=embedding_dim),
     ]
     return CollectionSchema(fields, description="一貫道知識庫向量索引")
@@ -114,6 +115,7 @@ class EmbeddingService:
                 [c.section for c in batch],
                 [c.content[:4090] for c in batch],  # 截斷以符合欄位長度上限
                 [c.token_count for c in batch],
+                [c.page_hint or 0 for c in batch],  # page_number（0 表示未知）
                 embeddings,
             ]
             self._collection.insert(data)

@@ -17,7 +17,7 @@ from src.core.interfaces.retriever import IVectorRetriever
 
 COLLECTION_NAME = os.getenv("MILVUS_COLLECTION", "yiguandao_kb")
 DEFAULT_TOP_K = 10
-OUTPUT_FIELDS = ["chunk_id", "doc_hash", "source", "section", "content", "token_count"]
+OUTPUT_FIELDS = ["chunk_id", "doc_hash", "source", "section", "content", "token_count", "page_number"]
 
 
 class MilvusRetriever(IVectorRetriever):
@@ -63,7 +63,7 @@ class MilvusRetriever(IVectorRetriever):
             results = self._collection.search(
                 data=[query_embedding],
                 anns_field="embedding",
-                param={"metric_type": "IP", "params": {"nprobe": 16}},
+                param={"metric_type": "IP", "params": {"nprobe": 64}},
                 limit=top_k,
                 output_fields=OUTPUT_FIELDS,
             )
@@ -75,6 +75,9 @@ class MilvusRetriever(IVectorRetriever):
         hits = []
         for hit in results[0]:
             entity = hit.entity
+            raw_page = entity.get("page_number")
+            page_number = int(raw_page) if raw_page and int(raw_page) > 0 else None
+
             hits.append(
                 SearchResult(
                     chunk_id=str(entity.get("chunk_id") or ""),
@@ -82,7 +85,45 @@ class MilvusRetriever(IVectorRetriever):
                     source=str(entity.get("source") or ""),
                     section=str(entity.get("section") or ""),
                     score=float(hit.score),
+                    page_number=page_number,
                 )
             )
         logger.debug(f"Vector search returned {len(hits)} results")
         return hits
+    
+    def get_all_chunks(self) -> list[SearchResult]:
+        """從 Milvus 取出全部切塊，供全語料庫 BM25 索引使用。
+
+        Returns:
+            集合中所有切塊的 SearchResult 列表（score=0）
+        """
+        if not self._ready:
+            return []
+        results: list[SearchResult] = []
+        offset = 0
+        batch_size = 200
+        while True:
+            batch = self._collection.query(
+                expr="chunk_id != \"\"",
+                output_fields=OUTPUT_FIELDS,
+                limit=batch_size,
+                offset=offset,
+            )
+            if not batch:
+                break
+            for entity in batch:
+                raw_page = entity.get("page_number")
+                page_number = int(raw_page) if raw_page and int(raw_page) > 0 else None
+                results.append(SearchResult(
+                    chunk_id=str(entity.get("chunk_id") or ""),
+                    content=str(entity.get("content") or ""),
+                    source=str(entity.get("source") or ""),
+                    section=str(entity.get("section") or ""),
+                    score=0.0,
+                    page_number=page_number,
+                ))
+            if len(batch) < batch_size:
+                break
+            offset += batch_size
+        logger.debug(f"Loaded {len(results)} chunks for full-corpus BM25")
+        return results

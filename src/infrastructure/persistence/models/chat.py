@@ -45,3 +45,4 @@ class ChatMessage(Base):
     created_at = Column(TS, default=now)
 
     session = relationship("ChatSession", back_populates="messages")
+    feedback = relationship("MessageFeedback", back_populates="message", uselist=False)

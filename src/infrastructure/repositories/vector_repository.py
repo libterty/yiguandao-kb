@@ -54,6 +54,7 @@ class MilvusVectorRepository(IVectorRepository):
                 # Milvus VARCHAR 上限 65535，截斷超長內容
                 [c.content[:4090] for c in batch_c],
                 [c.token_count for c in batch_c],
+                [c.page_hint or 0 for c in batch_c],  # page_number（0 表示未知）
                 batch_e,
             ]
             self._collection.insert(data)

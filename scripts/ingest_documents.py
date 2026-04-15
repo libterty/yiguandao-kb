@@ -34,8 +34,9 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--path", help="批次匯入目錄（匯入目錄下所有 PDF/DOCX）")
     group.add_argument("--file", help="匯入單一文件")
-    parser.add_argument("--milvus-host", default="localhost", help="Milvus 主機位址")
-    parser.add_argument("--milvus-port", type=int, default=19530, help="Milvus 連接埠")
+    parser.add_argument("--milvus-host", default=os.getenv("MILVUS_HOST", "localhost"), help="Milvus 主機位址")
+    parser.add_argument("--milvus-port", type=int, default=int(os.getenv("MILVUS_PORT", "19530")), help="Milvus 連接埠")
+    parser.add_argument("--reingest", action="store_true", help="重新匯入：先刪除舊向量再匯入（適用於文件已更新的情況）")
     args = parser.parse_args()
 
     # 初始化匯入管線（會連線 Milvus 並建立 Collection）
@@ -45,16 +46,33 @@ def main():
     )
 
     if args.file:
-        # 單一文件匯入
-        result = pipeline.ingest_file(args.file)
-        logger.success(f"Ingested: {result}")
+        if args.reingest:
+            result = pipeline.reingest_file(args.file)
+            if result["skipped"]:
+                logger.info(f"Skipped (unchanged): {result['filename']}")
+                print(f"  — {result['filename']} (unchanged, skipped)")
+            else:
+                logger.success(f"Re-ingested: {result}")
+                print(f"  deleted {result['deleted']} old chunks, stored {result['stored']} new chunks")
+        else:
+            result = pipeline.ingest_file(args.file)
+            logger.success(f"Ingested: {result}")
     else:
-        # 目錄批次匯入，逐一處理每個文件
-        results = pipeline.ingest_directory(args.path)
-        logger.success(f"Ingested {len(results)} documents")
-        for r in results:
-            # 顯示每個文件的匯入結果（檔名 + 切塊數）
-            print(f"  ✓ {r['filename']} — {r['chunks']} chunks")
+        if args.reingest:
+            results = pipeline.reingest_directory(args.path)
+            updated = [r for r in results if not r["skipped"]]
+            skipped = [r for r in results if r["skipped"]]
+            logger.success(f"Re-ingested {len(updated)} updated, {len(skipped)} unchanged (skipped)")
+            for r in results:
+                if r["skipped"]:
+                    print(f"  — {r['filename']} (unchanged, skipped)")
+                else:
+                    print(f"  ✓ {r['filename']} — deleted {r['deleted']} old, stored {r['stored']} new chunks")
+        else:
+            results = pipeline.ingest_directory(args.path)
+            logger.success(f"Ingested {len(results)} documents")
+            for r in results:
+                print(f"  ✓ {r['filename']} — {r['chunks']} chunks")
 
 
 if __name__ == "__main__":

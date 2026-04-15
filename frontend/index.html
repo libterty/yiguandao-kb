@@ -217,6 +217,33 @@
       transition: border-color 0.15s;
     }
     .upload-area:hover { border-color: #f59e0b; color: #ccc; }
+
+    /* ── Feedback buttons ── */
+    .feedback-bar {
+      display: flex;
+      gap: 6px;
+      margin-top: 6px;
+      align-items: center;
+    }
+    .feedback-btn {
+      background: none;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      padding: 2px 8px;
+      font-size: 14px;
+      cursor: pointer;
+      color: #6b7280;
+      transition: background 0.15s, border-color 0.15s;
+      line-height: 1.5;
+    }
+    .feedback-btn:hover { background: #f3f4f6; border-color: #9ca3af; }
+    .feedback-btn.active-up   { background: #dcfce7; border-color: #16a34a; color: #15803d; }
+    .feedback-btn.active-down { background: #fee2e2; border-color: #dc2626; color: #dc2626; }
+    .feedback-label {
+      font-size: 11px;
+      color: #9ca3af;
+      margin-left: 2px;
+    }
   </style>
 </head>
 <body class="bg-gray-50 min-h-screen flex flex-col" style="height:100vh;overflow:hidden;">
@@ -349,6 +376,8 @@
   </div>
 
 <script>
+  marked.use({ breaks: true });
+  
   const API_BASE = '';
   const MAX_ROUNDS = 50;
   let authToken = localStorage.getItem('token') || '';
@@ -695,7 +724,9 @@
       return;
     }
     messages.forEach(m => {
-      addMessageToBox(m.content, m.role === 'user' ? 'user' : 'bot');
+      const role = m.role === 'user' ? 'user' : 'bot';
+      const msgId = m.role === 'assistant' ? (m.id || null) : null;
+      addMessageToBox(m.content, role, msgId, m.my_rating || null);
     });
   }
 
@@ -731,7 +762,7 @@
     sendMessage();
   }
 
-  function addMessageToBox(content, role) {
+  function addMessageToBox(content, role, messageId = null, myRating = null) {
     const box = document.getElementById('chat-box');
     const div = document.createElement('div');
     div.className = `msg-bubble ${role === 'user' ? 'msg-user' : 'msg-bot'} shadow-sm`;
@@ -739,10 +770,67 @@
       div.textContent = content;
     } else {
       div.innerHTML = content ? marked.parse(content) : '';
+      // Feedback bar for bot messages
+      const bar = document.createElement('div');
+      bar.className = 'feedback-bar';
+      if (messageId) {
+        bar.dataset.messageId = messageId;
+        bar.innerHTML = buildFeedbackButtons(messageId);
+        if (myRating) {
+          const [upBtn, downBtn] = bar.querySelectorAll('.feedback-btn');
+          if (myRating === 'up') upBtn.classList.add('active-up');
+          else if (myRating === 'down') downBtn.classList.add('active-down');
+          const label = bar.querySelector(`#feedback-label-${messageId}`);
+          if (label) label.textContent = myRating === 'up' ? '感謝回饋！' : '感謝告知';
+        }
+      } else {
+        bar.style.display = 'none';
+      }
+      div.appendChild(bar);
     }
     box.appendChild(div);
     box.scrollTop = box.scrollHeight;
     return div;
+  }
+
+  function buildFeedbackButtons(messageId) {
+    return `
+      <button class="feedback-btn" title="這個回答有幫助" onclick="submitFeedback(${messageId}, 1, this)">👍</button>
+      <button class="feedback-btn" title="這個回答沒有幫助" onclick="submitFeedback(${messageId}, -1, this)">👎</button>
+      <span class="feedback-label" id="feedback-label-${messageId}"></span>
+    `;
+  }
+
+  function attachMessageId(botDiv, messageId) {
+    const bar = botDiv.querySelector('.feedback-bar');
+    if (!bar) return;
+    bar.dataset.messageId = messageId;
+    bar.innerHTML = buildFeedbackButtons(messageId);
+    bar.style.removeProperty('display');  // 移除 display:none，讓 CSS flex 生效
+  }
+
+  async function submitFeedback(messageId, rating, btn) {
+    if (!authToken) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/feedback`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ message_id: messageId, rating: rating === 1 ? 'up' : 'down' }),
+      });
+      if (!res.ok) throw new Error('feedback failed');
+      const bar = btn.closest('.feedback-bar');
+      if (bar) {
+        bar.querySelectorAll('.feedback-btn').forEach(b => b.classList.remove('active-up', 'active-down'));
+        btn.classList.add(rating === 1 ? 'active-up' : 'active-down');
+        const label = document.getElementById(`feedback-label-${messageId}`);
+        if (label) label.textContent = rating === 1 ? '感謝回饋！' : '感謝告知';
+      }
+    } catch (e) {
+      console.error('Failed to submit feedback:', e);
+    }
   }
 
   // Keep backward compatibility
@@ -856,9 +944,23 @@
               updateRoundCounter();
               break;
             }
-            if (token.startsWith('[ERROR]')) { botDiv.textContent = token; break; }
+            if (token.startsWith('[META:')) {
+              try {
+                const meta = JSON.parse(token.slice(6, -1));
+                if (meta.message_id) attachMessageId(botDiv, meta.message_id);
+              } catch (e) { /* ignore parse errors */ }
+              continue;
+            }
+            if (token.startsWith('[ERROR]')) { 
+              botDiv.textContent = token;
+              break; 
+            }
             botText += token;
+            // Re-render without touching the feedback bar
+            const bar = botDiv.querySelector('.feedback-bar');
+            if (bar) botDiv.removeChild(bar);
             botDiv.innerHTML = marked.parse(botText);
+            if (bar) botDiv.appendChild(bar);
             document.getElementById('chat-box').scrollTop = document.getElementById('chat-box').scrollHeight;
           }
         }

@@ -7,9 +7,10 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.auth import get_current_user
-from src.api.dependencies import get_session_service
+from src.api.dependencies import get_db, get_session_service
 from src.application.dto.session_dto import (
     CreateSessionDTO,
     RenameSessionDTO,
@@ -59,14 +60,20 @@ async def get_session(
     session_id: str,
     current_user: CurrentUserDep,
     session_service: SessionServiceDep,
+    db: Annotated[AsyncSession, Depends(get_db)],
 ):
     """取得指定 Session 的詳細資訊（含訊息列表）。
 
     若 Session 不屬於目前使用者，回傳 403。
     """
+    from src.infrastructure.repositories.feedback_repository import SQLAlchemyFeedbackRepository
+    feedback_repo = SQLAlchemyFeedbackRepository(db)
+    ratings = await feedback_repo.get_ratings_by_session_user(session_id, current_user.id)
     return await session_service.get_session(
         session_id=session_id,
         user_id=current_user.id,
+        ratings=ratings,
+
     )
 
 

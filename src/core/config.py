@@ -82,6 +82,16 @@ class AppSettings(BaseSettings):
     admin_password: str | None = None
     """預設管理員密碼（設定後啟動時自動建立管理員帳號）"""
 
+    # ── Semantic Cache ────────────────────────────────────────────────
+    semantic_cache_enabled: bool = False
+    """是否啟用語意快取（相似問題直接回傳快取答案，降低 LLM 推論成本）"""
+
+    semantic_cache_threshold: float = 0.95
+    """語意快取命中的相似度門檻（0-1，越高越嚴格）"""
+
+    semantic_cache_ttl_hours: int = 24
+    """語意快取條目的存活時間（小時）"""
+
     # ── App ───────────────────────────────────────────────────────────
     app_env: str = "development"
     cors_origins: str = "http://localhost:3000"

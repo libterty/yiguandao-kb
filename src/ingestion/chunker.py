@@ -3,6 +3,7 @@
 """
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import dataclass, field
 from typing import Optional
@@ -80,8 +81,8 @@ class SmartChunker:
         self._enc = tiktoken.get_encoding(model_encoding)
         self._splitter = RecursiveCharacterTextSplitter(
             separators=_YIGUANDAO_SEPARATORS,
-            chunk_size=max_tokens * 4,   # 字元數粗估（中文約 1 token/字）
-            chunk_overlap=chunk_overlap * 4,
+            chunk_size=max_tokens,        # length_function 已是 token 計算，直接用 max_tokens
+            chunk_overlap=chunk_overlap,
             length_function=self._token_len,  # 以 token 數而非字元數計算長度
             is_separator_regex=True,
         )
@@ -101,12 +102,14 @@ class SmartChunker:
             if not text.strip():
                 continue  # 跳過空白塊
             chunk_id = f"{doc.doc_hash}-{idx:04d}"  # 格式：指紋-0000
+            page_number = self._find_page_number(text, doc)
             chunks.append(
                 Chunk(
                     chunk_id=chunk_id,
                     doc_hash=doc.doc_hash,
                     source=doc.source,
                     content=text.strip(),
+                    page_hint=page_number,
                     section=self._extract_section(text),  # 嘗試識別章節名
                     token_count=self._token_len(text),
                     metadata={
@@ -124,12 +127,36 @@ class SmartChunker:
     def _token_len(self, text: str) -> int:
         """計算文字的 token 數量（使用 tiktoken）。"""
         return len(self._enc.encode(text))
+    
+    @staticmethod
+    def _find_page_number(chunk_text: str, doc: ParsedDocument) -> int | None:
+        """根據 page_breaks 定位 chunk 文字對應的頁碼（1-based）。
+
+        使用 bisect 在 page_breaks 中找到 chunk_text 第一次出現位置所在的頁。
+        若文件未提供 page_breaks（非 PDF），回傳 None。
+        """
+        if not doc.page_breaks:
+            return None
+        # 找 chunk 在整份文件 content 中的起始位置
+        pos = doc.content.find(chunk_text[:50])  # 用前 50 字定位，避免全文搜尋太慢
+        if pos < 0:
+            return None
+        # bisect_right 找到第一個 > pos 的頁起始索引，再減 1 得到所在頁索引
+        page_idx = bisect.bisect_right(doc.page_breaks, pos) - 1
+        return max(0, page_idx) + 1  # 轉為 1-based
 
     @staticmethod
     def _extract_section(text: str) -> str:
-        """從切塊開頭 100 字內嘗試擷取章節名稱（如「第三章」「第二節」）。
+        """從切塊開頭擷取章節名稱。
 
-        只看前 100 字是為了效能，章節標題通常在段落開頭。
+        支援 Markdown 標題（# ~ ######）及中文章節（第X章、第X節）。
+        只看前 150 字是為了效能，章節標題通常在段落開頭。
         """
-        m = re.search(r"第[一二三四五六七八九十百千\d]+[章節]", text[:100])
+        head = text[:150]
+        # Markdown 標題：取標題文字（去除 # 前綴）
+        m = re.match(r"^#{1,6}\s+(.+)", head.lstrip())
+        if m:
+            return m.group(1).strip()
+        # 中文章節
+        m = re.search(r"第[一二三四五六七八九十百千\d]+[章節]", head)
         return m.group(0) if m else ""

@@ -11,9 +11,11 @@ from src.application.dto.common import TimestampMixin
 class MessageDTO(TimestampMixin):
     """單則訊息的回應 DTO。"""
 
+    id: int | None = None
     role: str
     content: str
     created_at: datetime
+    my_rating: str | None = None
 
     model_config = {"from_attributes": True}
 

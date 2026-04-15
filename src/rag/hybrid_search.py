@@ -30,37 +30,68 @@ def _tokenize_zh(text: str) -> list[str]:
 
 
 class HybridSearchEngine(ISearchEngine):
-    """混合搜索引擎，結合向量搜索（Dense）與 BM25 關鍵字搜索（Sparse）。
+    """混合搜索引擎，結合向量搜索（Dense）與全語料庫 BM25 關鍵字搜索（Sparse）。
 
     工作流程：
-        1. 向量搜索：廣撒網，取 dense_top_k（預設 20）筆語意相近的候選
-        2. BM25 搜索：在 20 筆候選上計算關鍵字匹配分數
-        3. RRF 融合：依兩路排名合成最終分數，取 final_top_k（預設 5）筆
+        1. 向量搜索：取 dense_top_k 筆語意相近的候選
+        2. 全語料庫 BM25：對全部切塊做 BM25 關鍵字評分，取 bm25_top_k 筆（首次查詢時建立快取）
+        3. RRF 融合：合併兩路結果，取 final_top_k 筆
 
-    為什麼不直接對全庫做 BM25？
-        全庫可能有數千個切塊，每次搜索做全庫 BM25 太慢。
-        先用向量搜索縮小到 20 個候選再做 BM25，兼顧速度與效果。
+    全語料庫 BM25 vs 只在 Dense 候選上做 BM25：
+        只在 Dense 候選上做 BM25 會受 Dense 召回品質限制——若向量模型對短查詢
+        的判斷力不足（分數壓縮），關鍵字完全匹配的切塊可能落在 Dense top-K 之外，
+        導致 BM25 無法發揮作用。全語料庫 BM25 則不受此限制，直接以關鍵字找到
+        精確匹配的切塊，再與 Dense 結果融合。
 
-    RRF 公式：score = Σ 1 / (k + rank_i)，k=60 為平滑係數
+    RRF 公式：score = Σ 1 / (k + rank_i)，k=20 為平滑係數
     """
 
-    RRF_K = 60  # RRF 平滑係數，學術論文推薦值（Cormack et al., 2009）
+    RRF_K = 20  # RRF 平滑係數：嵌入模型分數壓縮時（如 nomic-embed 對短中文查詢）
+    # 降低 K 使 BM25 精確匹配能有效覆蓋向量排名偏低的切塊。
 
     def __init__(
         self,
         retriever: IVectorRetriever,
-        dense_top_k: int = 20,
+        dense_top_k: int = 50,
         final_top_k: int = 5,
+        bm25_top_k: int = 20,
     ) -> None:
         """
         Args:
-            retriever:    Milvus 向量搜索器
-            dense_top_k:  向量搜索初始召回數（需大於 final_top_k，供 BM25 重排序）
+            retriever:    Milvus 向量搜索器（須有 get_all_chunks() 方法以支援全語料庫 BM25）
+            dense_top_k:  向量搜索初始召回數
             final_top_k:  最終輸入 LLM 的結果數量
+            bm25_top_k:   BM25 搜索的候選數量（取分數最高的前 N 筆與 Dense 合併）
         """
         self._retriever = retriever
         self.dense_top_k = dense_top_k
         self.final_top_k = final_top_k
+        self.bm25_top_k = bm25_top_k
+        # 全語料庫 BM25 索引（首次查詢時 lazy 載入，避免啟動時阻塞）
+        self._bm25_corpus: list[SearchResult] | None = None
+        self._bm25_index: BM25Okapi | None = None
+        self._bm25_tokenized: list[list[str]] | None = None
+    
+    def invalidate_bm25_cache(self) -> None:
+        """在重新匯入文件後呼叫此方法，強制下次查詢時重建 BM25 索引。"""
+        self._bm25_corpus = None
+        self._bm25_index = None
+        self._bm25_tokenized = None
+        logger.info("[HybridSearch] BM25 cache invalidated")
+
+    def _ensure_bm25_index(self) -> None:
+        """Lazy 載入全語料庫並建立 BM25 索引（執行緒安全性由呼叫端保證）。"""
+        if self._bm25_index is not None:
+            return
+        corpus = getattr(self._retriever, "get_all_chunks", lambda: [])()
+        if not corpus:
+            logger.warning("[HybridSearch] Full corpus unavailable, BM25 index skipped")
+            return
+        self._bm25_corpus = corpus
+        tokenized = [_tokenize_zh(c.content) for c in corpus]
+        self._bm25_index = BM25Okapi(tokenized)
+        self._bm25_tokenized = tokenized
+        logger.info(f"[HybridSearch] BM25 index built over {len(corpus)} chunks")
 
     def search(self, query: str, query_embedding: list[float]) -> list[SearchResult]:
         """執行混合搜索，回傳 RRF 融合後的最終結果。
@@ -72,56 +103,65 @@ class HybridSearchEngine(ISearchEngine):
         Returns:
             依 RRF 分數排序的前 final_top_k 筆結果
         """
-        # 1. 向量搜索：取 dense_top_k 筆，故意多取以提供 BM25 充足的候選池
+        # 1. 向量搜索（Dense）
         dense_results = self._retriever.search(query_embedding, top_k=self.dense_top_k)
         if not dense_results:
             return []
 
-        # 2. 對向量搜索的候選結果做 BM25 關鍵字評分
-        corpus = [r.content for r in dense_results]
-        tokenized_corpus = [_tokenize_zh(doc) for doc in corpus]
-        bm25 = BM25Okapi(tokenized_corpus)
-        tokenized_query = _tokenize_zh(query)
-        bm25_scores = bm25.get_scores(tokenized_query)  # 每個候選的 BM25 分數
+        # 2. 全語料庫 BM25 搜索（獨立於 Dense，確保關鍵字完全匹配的切塊不被漏掉）
+        self._ensure_bm25_index()
+        if self._bm25_index is not None and self._bm25_corpus:
+            tokenized_query = _tokenize_zh(query)
+            bm25_scores = self._bm25_index.get_scores(tokenized_query)
+            bm25_top_indices = sorted(
+                range(len(bm25_scores)), key=lambda i: -bm25_scores[i]
+            )[: self.bm25_top_k]
+            bm25_top_results = [self._bm25_corpus[i] for i in bm25_top_indices]
+        else:
+            # Fallback：BM25 僅在 Dense 候選上計算（舊行為）
+            corpus_texts = [r.content for r in dense_results]
+            tokenized_corpus = [_tokenize_zh(doc) for doc in corpus_texts]
+            bm25 = BM25Okapi(tokenized_corpus)
+            tokenized_query = _tokenize_zh(query)
+            bm25_scores_arr = bm25.get_scores(tokenized_query)
+            bm25_top_indices = sorted(
+                range(len(bm25_scores_arr)), key=lambda i: -bm25_scores_arr[i]
+            )[: self.bm25_top_k]
+            bm25_top_results = [dense_results[i] for i in bm25_top_indices]
 
-        # 3. 建立排名映射（chunk_id → 排名，從 1 開始）
-        # 向量排名：依向量搜索回傳順序（已由 Milvus 依相似度排序）
+        # 3. 合併候選池（Dense ∪ BM25 Top-K）
+        chunk_map: dict[str, SearchResult] = {r.chunk_id: r for r in dense_results}
+        chunk_map.update({r.chunk_id: r for r in bm25_top_results})
+
+        # 4. 建立各路排名（chunk_id → 排名，從 1 開始）
         dense_rank = {r.chunk_id: rank for rank, r in enumerate(dense_results, start=1)}
         # BM25 排名：依 BM25 分數從高到低排序後建立排名
-        bm25_rank = {
-            dense_results[idx].chunk_id: rank
-            for rank, idx in enumerate(
-                sorted(range(len(bm25_scores)), key=lambda i: -bm25_scores[i]), start=1
-            )
-        }
+        bm25_rank = {r.chunk_id: rank for rank, r in enumerate(bm25_top_results, start=1)}
 
-        # 4. RRF 融合：每筆結果的最終分數 = 向量貢獻 + BM25 貢獻
-        #    公式：1/(60 + 向量排名) + 1/(60 + BM25排名)
-        #    k=60 確保排名靠前的貢獻大，但不會完全壓過排名較後的結果
+        # 5. RRF 融合：分數 = 向量貢獻 + BM25 貢獻
+        #    未出現在某路結果中的切塊，以語料庫總大小 + 1 作為懲罰排名，
+        #    確保 BM25 rank=1 對 dense rank=1 有足夠的競爭力。
+        corpus_size = len(self._bm25_corpus) if self._bm25_corpus else len(dense_results)
+
         rrf_scores: dict[str, float] = defaultdict(float)
-        for chunk_id in dense_rank:
-            rrf_scores[chunk_id] += 1.0 / (self.RRF_K + dense_rank[chunk_id])
-        for chunk_id in bm25_rank:
-            rrf_scores[chunk_id] += 1.0 / (self.RRF_K + bm25_rank[chunk_id])
+        for chunk_id in chunk_map:
+            dr = dense_rank.get(chunk_id, corpus_size + 1)
+            br = bm25_rank.get(chunk_id, corpus_size + 1)
+            rrf_scores[chunk_id] = 1.0 / (self.RRF_K + dr) + 1.0 / (self.RRF_K + br)
 
-        # 5. 依 RRF 分數排序，取前 final_top_k 筆
-        chunk_map = {r.chunk_id: r for r in dense_results}
+        # 6. 依 RRF 分數排序，取前 final_top_k 筆
         ranked = sorted(rrf_scores.items(), key=lambda x: -x[1])
 
         results = []
         for chunk_id, score in ranked[: self.final_top_k]:
-            if chunk_id in chunk_map:
-                result = chunk_map[chunk_id]
-                # 將 RRF 融合後的新分數覆寫原始向量分數
-                results.append(
-                    SearchResult(
-                        chunk_id=result.chunk_id,
-                        content=result.content,
-                        source=result.source,
-                        section=result.section,
-                        score=score,  # RRF 融合分數
-                    )
-                )
+            result = chunk_map[chunk_id]
+            results.append(SearchResult(
+                chunk_id=result.chunk_id,
+                content=result.content,
+                source=result.source,
+                section=result.section,
+                score=score,
+            ))
 
         logger.debug(f"Hybrid search: {len(results)} final results after RRF fusion")
         return results

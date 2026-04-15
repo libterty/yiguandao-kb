@@ -19,7 +19,7 @@ from src.core.config import get_settings
 from src.infrastructure.persistence.database import AsyncSessionLocal
 from src.infrastructure.persistence.migrations import run_migrations
 from src.infrastructure.repositories.user_repository import SQLAlchemyUserRepository
-from .routers import admin, auth, chat, documents, sessions
+from .routers import admin, auth, chat, documents, sessions, feedback, system_prompts
 
 # ---- Rate Limiter -------------------------------------------------- #
 # 依來源 IP 進行請求頻率限制，防止濫用
@@ -85,11 +85,13 @@ app.add_middleware(
 Instrumentator().instrument(app).expose(app, endpoint="/metrics")
 
 # 掛載所有路由模組
-app.include_router(auth.router)        # /api/auth/*
-app.include_router(chat.router)        # /api/chat/*
-app.include_router(documents.router)   # /api/documents/*
-app.include_router(admin.router)       # /api/admin/*
-app.include_router(sessions.router)    # /api/sessions/*
+app.include_router(auth.router)            # /api/auth/*
+app.include_router(chat.router)            # /api/chat/*
+app.include_router(documents.router)       # /api/documents/*
+app.include_router(admin.router)           # /api/admin/*
+app.include_router(sessions.router)        # /api/sessions/*
+app.include_router(feedback.router)        # /api/feedback/*
+app.include_router(system_prompts.router)  # /api/admin/system-prompts/*
 
 # 掛載前端靜態檔案（若前端目錄存在）
 frontend_path = os.path.join(os.path.dirname(__file__), "..", "..", "frontend")

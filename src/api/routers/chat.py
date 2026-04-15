@@ -9,6 +9,7 @@ Router 只負責：
 """
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Annotated
 
@@ -26,6 +27,10 @@ router = APIRouter(prefix="/api/chat", tags=["Chat"])
 
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
 
+# SSE keepalive interval (seconds) — prevents clients from dropping the
+# connection while RAG search + LLM cold-start takes time before the first token.
+_KEEPALIVE_INTERVAL = 15
+
 
 @router.post("/query")
 async def chat_query(
@@ -37,21 +42,49 @@ async def chat_query(
 
     回應格式為 text/event-stream，每個 token 以 `data: token\\n\\n` 格式推送，
     最後以 `data: [DONE]\\n\\n` 表示結束。
+
+    在等待 LLM 產生第一個 token 期間，每 15 秒發送一個 SSE comment
+    (`: keepalive`) 維持連線，避免用戶端 timeout。
     """
     session_id = request.session_id or str(uuid.uuid4())
 
     async def event_stream():
+        queue: asyncio.Queue[tuple[str, str | None]] = asyncio.Queue()
+
+        async def _run() -> None:
+            try:
+                async for token in chat_service.stream_answer(
+                    request.question, session_id, user_id=current_user.id
+                ):
+                    await queue.put(("data", token))
+                await queue.put(("done", None))
+            except SecurityError as e:
+                await queue.put(("error", str(e)))
+            except Exception as exc:
+                logger.exception(f"[Chat] Stream error: {exc}")
+                await queue.put(("error", "系統發生錯誤，請稍後再試"))
+
+        task = asyncio.create_task(_run())
         try:
-            async for token in chat_service.stream_answer(
-                request.question, session_id, user_id=current_user.id
-            ):
-                yield f"data: {token}\n\n"
-            yield "data: [DONE]\n\n"
-        except SecurityError as e:
-            yield f"data: [ERROR] {e}\n\n"
-        except Exception as exc:
-            logger.exception(f"[Chat] Stream error: {exc}")
-            yield "data: [ERROR] 系統發生錯誤，請稍後再試\n\n"
+            while True:
+                try:
+                    kind, value = await asyncio.wait_for(
+                        queue.get(), timeout=_KEEPALIVE_INTERVAL
+                    )
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+
+                if kind == "done":
+                    yield "data: [DONE]\n\n"
+                    break
+                elif kind == "error":
+                    yield f"data: [ERROR] {value}\n\n"
+                    break
+                else:
+                    yield f"data: {value}\n\n"
+        finally:
+            task.cancel()
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 

@@ -43,6 +43,7 @@ class SourceDocumentDTO(BaseModel):
     source: str = Field(description="來源文件名稱")
     section: str = Field(description="所屬章節")
     score: float = Field(ge=0.0, le=1.0, description="相似度分數（0-1）")
+    page_number: int | None = Field(default=None, description="來源頁碼（None 表示無頁碼資訊）")
 
 
 class ChatResponseDTO(BaseModel):

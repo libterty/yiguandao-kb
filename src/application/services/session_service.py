@@ -77,7 +77,9 @@ class SessionService:
             for s in sessions
         ]
 
-    async def get_session(self, session_id: str, user_id: int) -> SessionDetailDTO:
+    async def get_session(
+        self, session_id: str, user_id: int, ratings: dict[int, str] | None = None
+    ) -> SessionDetailDTO:
         """取得 Session 詳細資訊（含訊息列表）。
 
         Raises:
@@ -97,14 +99,17 @@ class SessionService:
             )
 
         messages = await self._repo.get_messages(session_id, limit=1000)
+        _ratings = ratings or {}
         return SessionDetailDTO(
             session_id=session.session_id,
             title=session.title,
             messages=[
                 MessageDTO(
+                    id=m.id,
                     role=m.role,
                     content=m.content,
                     created_at=m.created_at,
+                    my_rating=_ratings.get(m.id) if m.id is not None else None,
                 )
                 for m in messages
             ],

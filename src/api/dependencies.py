@@ -145,12 +145,12 @@ def _build_chat_service() -> ChatService:
 
     retriever = MilvusRetriever(host=host, port=port)
     embedder = EmbeddingService(milvus_host=host, milvus_port=port)
-    search_engine = HybridSearchEngine(retriever, dense_top_k=20, final_top_k=5)
+    search_engine = HybridSearchEngine(retriever, dense_top_k=50, final_top_k=5)
     guardrail = SecurityGuardrail()
     query_enhancer = PromptOptimizer()
     llm = provider.build_llm(temperature=0.3, streaming=True)
 
-    return ChatService(
+    service = ChatService(
         input_validator=guardrail,
         output_sanitizer=guardrail,
         query_enhancer=query_enhancer,
@@ -160,6 +160,23 @@ def _build_chat_service() -> ChatService:
         db_session_factory=AsyncSessionLocal,
         max_messages_per_session=settings.max_messages_per_session,
     )
+
+    # 若設定啟用語意快取，注入快取服務
+    if settings.semantic_cache_enabled:
+        from src.application.services.semantic_cache_service import SemanticCacheService
+        from src.core.llm_factory import get_embedding_dim
+        cache = SemanticCacheService(
+            db_session_factory=AsyncSessionLocal,
+            embed_query_fn=embedder.embed_query,
+            milvus_host=host,
+            milvus_port=port,
+            embedding_dim=get_embedding_dim(),
+            similarity_threshold=settings.semantic_cache_threshold,
+            ttl_hours=settings.semantic_cache_ttl_hours,
+        )
+        service.set_semantic_cache(cache)
+
+    return service
 
 
 # ── Ingestion Service（Singleton）─────────────────────────────────────

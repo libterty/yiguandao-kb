@@ -76,6 +76,29 @@
     }
     #toast.success { background: #166534; color: #bbf7d0; }
     #toast.error   { background: #7f1d1d; color: #fecaca; }
+
+    /* ── Tabs ── */
+    .tab-btn {
+      padding: 8px 20px; border-bottom: 2px solid transparent;
+      color: #888; font-size: 14px; cursor: pointer; background: none; border-top: none;
+      border-left: none; border-right: none; transition: color 0.15s, border-color 0.15s;
+    }
+    .tab-btn.active { color: #f59e0b; border-bottom-color: #f59e0b; }
+    .tab-btn:hover:not(.active) { color: #ccc; }
+
+    /* ── Textarea ── */
+    textarea {
+      width: 100%; background: #111; border: 1px solid #444; border-radius: 7px;
+      padding: 10px 12px; color: #e0e0e0; font-size: 13px; font-family: monospace;
+      outline: none; resize: vertical; min-height: 140px; line-height: 1.5;
+    }
+    textarea:focus { border-color: #f59e0b; }
+
+    /* ── Active badge ── */
+    .badge-active { background: #14532d22; color: #4ade80; border: 1px solid #4ade8055;
+      padding: 2px 8px; border-radius: 99px; font-size: 12px; }
+    .badge-inactive { background: #1c1c1c; color: #555; border: 1px solid #333;
+      padding: 2px 8px; border-radius: 99px; font-size: 12px; }
   </style>
 </head>
 <body class="min-h-screen">
@@ -85,7 +108,7 @@
     <div class="bg-[#1e1e1e] border border-[#333] rounded-2xl p-10 w-96">
       <div class="text-center mb-8">
         <div class="text-3xl mb-1">🐝</div>
-        <h1 class="text-xl font-bold text-white">道輝 管理後台</h1>
+        <h1 class="text-xl font-bold text-white">BeeBot 管理後台</h1>
         <p class="text-sm text-gray-500 mt-1">僅限管理員登入</p>
       </div>
       <div class="space-y-4">
@@ -110,7 +133,7 @@
     <header class="flex items-center justify-between px-6 py-4 border-b border-[#2a2a2a] bg-[#161616]">
       <div class="flex items-center gap-3">
         <span class="text-xl">🐝</span>
-        <span class="font-semibold text-white">道輝 管理後台</span>
+        <span class="font-semibold text-white">BeeBot 管理後台</span>
       </div>
       <div class="flex items-center gap-4">
         <a href="/" class="text-sm text-gray-400 hover:text-white transition-colors">← 返回聊天</a>
@@ -119,8 +142,17 @@
       </div>
     </header>
 
+    <!-- Tab navigation -->
+    <div class="border-b border-[#2a2a2a] px-6" style="background:#161616;">
+      <button class="tab-btn active" id="tab-users-btn" onclick="switchTab('users')">使用者管理</button>
+      <button class="tab-btn" id="tab-prompts-btn" onclick="switchTab('prompts')">系統提示詞</button>
+    </div>
+
     <!-- Main content -->
     <main class="max-w-4xl mx-auto px-6 py-8">
+
+      <!-- ══ Tab: 使用者管理 ══ -->
+      <div id="tab-users">
 
       <!-- Stats -->
       <div class="grid grid-cols-3 gap-4 mb-8">
@@ -159,6 +191,33 @@
         </table>
         <div id="table-empty" class="hidden py-12 text-center text-gray-500 text-sm">尚無使用者</div>
       </div>
+
+      </div><!-- end tab-users -->
+
+      <!-- ══ Tab: 系統提示詞 ══ -->
+      <div id="tab-prompts" class="hidden">
+        <div class="flex items-center justify-between mb-6">
+          <h2 class="font-semibold text-white text-lg">系統提示詞管理</h2>
+          <button onclick="openPromptCreateModal()" class="btn-primary text-sm px-4 py-2">＋ 新增提示詞</button>
+        </div>
+        <div class="bg-[#1e1e1e] border border-[#2a2a2a] rounded-xl overflow-hidden">
+          <div id="prompts-loading" class="py-12 text-center text-gray-500 text-sm">載入中…</div>
+          <table id="prompts-table" class="hidden">
+            <thead>
+              <tr>
+                <th>名稱</th>
+                <th>狀態</th>
+                <th>建立時間</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="prompts-tbody"></tbody>
+          </table>
+          <div id="prompts-empty" class="hidden py-12 text-center text-gray-500 text-sm">尚無提示詞</div>
+        </div>
+        <p class="text-xs text-gray-600 mt-3">提示詞內容必須包含 <code style="color:#f59e0b">{context}</code> 佔位符（會被搜索結果取代）。可同時啟用多個提示詞，啟用中的提示詞內容會依建立時間合併使用。</p>
+      </div><!-- end tab-prompts -->
+
     </main>
   </div>
 
@@ -240,6 +299,51 @@
       <div class="flex gap-3 justify-end">
         <button onclick="closeDelModal()" class="btn-secondary">取消</button>
         <button onclick="submitDelete()" class="btn-danger px-5 py-2">刪除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Modal: 新增提示詞 ──────────────────────────────────── -->
+  <div id="prompt-create-modal" class="modal-backdrop hidden">
+    <div class="modal-box" style="width:560px;">
+      <h3 class="text-lg font-semibold text-white mb-5">新增系統提示詞</h3>
+      <div class="space-y-4">
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">名稱</label>
+          <input id="prompt-create-name" type="text" placeholder="例：繁體中文專業版" />
+        </div>
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">內容（必須含 <span style="color:#f59e0b">{context}</span>）</label>
+          <textarea id="prompt-create-content" placeholder="你是 BeeBot…&#10;&#10;【參考段落】&#10;{context}"></textarea>
+        </div>
+        <p id="prompt-create-error" class="text-red-400 text-sm hidden"></p>
+      </div>
+      <div class="flex gap-3 mt-6 justify-end">
+        <button onclick="closePromptCreateModal()" class="btn-secondary">取消</button>
+        <button onclick="submitPromptCreate()" class="btn-primary">建立</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Modal: 編輯提示詞 ──────────────────────────────────── -->
+  <div id="prompt-edit-modal" class="modal-backdrop hidden">
+    <div class="modal-box" style="width:560px;">
+      <h3 class="text-lg font-semibold text-white mb-5">編輯系統提示詞</h3>
+      <input id="prompt-edit-id" type="hidden" />
+      <div class="space-y-4">
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">名稱</label>
+          <input id="prompt-edit-name" type="text" />
+        </div>
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">內容（必須含 <span style="color:#f59e0b">{context}</span>）</label>
+          <textarea id="prompt-edit-content"></textarea>
+        </div>
+        <p id="prompt-edit-error" class="text-red-400 text-sm hidden"></p>
+      </div>
+      <div class="flex gap-3 mt-6 justify-end">
+        <button onclick="closePromptEditModal()" class="btn-secondary">取消</button>
+        <button onclick="submitPromptEdit()" class="btn-primary">儲存</button>
       </div>
     </div>
   </div>
@@ -534,8 +638,179 @@
       return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
     }
 
+    // ── Tabs ─────────────────────────────────────────────────────────
+
+    function switchTab(tab) {
+      document.getElementById('tab-users').classList.toggle('hidden', tab !== 'users');
+      document.getElementById('tab-prompts').classList.toggle('hidden', tab !== 'prompts');
+      document.getElementById('tab-users-btn').classList.toggle('active', tab === 'users');
+      document.getElementById('tab-prompts-btn').classList.toggle('active', tab === 'prompts');
+      if (tab === 'prompts') loadPrompts();
+    }
+
+    // ── System Prompts ───────────────────────────────────────────────
+
+    let _promptsCache = {};
+
+    async function loadPrompts() {
+      document.getElementById('prompts-loading').classList.remove('hidden');
+      document.getElementById('prompts-table').classList.add('hidden');
+      document.getElementById('prompts-empty').classList.add('hidden');
+
+      try {
+        const res = await fetch(`${API}/admin/system-prompts`, { headers: authHeader() });
+        if (res.status === 401) { doLogout(); return; }
+        const prompts = await res.json();
+
+        document.getElementById('prompts-loading').classList.add('hidden');
+
+        _promptsCache = {};
+        prompts.forEach(p => { _promptsCache[p.id] = p; });
+
+        if (prompts.length === 0) {
+          document.getElementById('prompts-empty').classList.remove('hidden');
+          return;
+        }
+
+        const tbody = document.getElementById('prompts-tbody');
+        tbody.innerHTML = prompts.map(p => `
+          <tr>
+            <td class="font-medium text-white">${escHtml(p.name)}</td>
+            <td>
+              ${p.is_active
+                ? '<span class="badge-active">啟用中</span>'
+                : '<span class="badge-inactive">未啟用</span>'}
+            </td>
+            <td class="text-gray-400 text-sm">${formatDate(p.created_at)}</td>
+            <td>
+              <div class="flex gap-2">
+                <button class="${p.is_active ? 'btn-danger' : 'btn-secondary'}" onclick="togglePrompt(${p.id})">${p.is_active ? '停用' : '啟用'}</button>
+                <button class="btn-secondary" onclick="openPromptEditModal(${p.id})">編輯</button>
+                <button class="btn-danger" onclick="deletePrompt(${p.id}, '${escHtml(p.name)}')">刪除</button>
+              </div>
+            </td>
+          </tr>
+        `).join('');
+        document.getElementById('prompts-table').classList.remove('hidden');
+      } catch (e) {
+        showToast('載入失敗：' + e.message, 'error');
+        document.getElementById('prompts-loading').classList.add('hidden');
+      }
+    }
+
+    async function togglePrompt(id) {
+      try {
+        const res = await fetch(`${API}/admin/system-prompts/${id}/activate`, {
+          method: 'POST', headers: authHeader(),
+        });
+        if (!res.ok) throw new Error((await res.json()).detail || '操作失敗');
+        const p = await res.json();
+        showToast(p.is_active ? '提示詞已啟用' : '提示詞已停用', 'success');
+        loadPrompts();
+      } catch (e) { showToast(e.message, 'error'); }
+    }
+
+    async function deletePrompt(id, name) {
+      if (!confirm(`確定要刪除提示詞「${name}」嗎？`)) return;
+      try {
+        const res = await fetch(`${API}/admin/system-prompts/${id}`, {
+          method: 'DELETE', headers: authHeader(),
+        });
+        if (!res.ok) throw new Error((await res.json()).detail || '刪除失敗');
+        showToast('提示詞已刪除', 'success');
+        loadPrompts();
+      } catch (e) { showToast(e.message, 'error'); }
+    }
+
+    // ── Create prompt modal ───────────────────────────────────────────
+
+    function openPromptCreateModal() {
+      document.getElementById('prompt-create-name').value = '';
+      document.getElementById('prompt-create-content').value = '';
+      document.getElementById('prompt-create-error').classList.add('hidden');
+      document.getElementById('prompt-create-modal').classList.remove('hidden');
+      setTimeout(() => document.getElementById('prompt-create-name').focus(), 50);
+    }
+    function closePromptCreateModal() {
+      document.getElementById('prompt-create-modal').classList.add('hidden');
+    }
+
+    async function submitPromptCreate() {
+      const name = document.getElementById('prompt-create-name').value.trim();
+      const content = document.getElementById('prompt-create-content').value.trim();
+      const errEl = document.getElementById('prompt-create-error');
+      errEl.classList.add('hidden');
+
+      if (!name) { errEl.textContent = '請輸入名稱'; errEl.classList.remove('hidden'); return; }
+      if (!content.includes('{context}')) {
+        errEl.textContent = '內容必須包含 {context} 佔位符';
+        errEl.classList.remove('hidden'); return;
+      }
+
+      try {
+        const res = await fetch(`${API}/admin/system-prompts`, {
+          method: 'POST',
+          headers: { ...authHeader(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, content }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(parseDetail(data.detail) || '建立失敗');
+        closePromptCreateModal();
+        showToast(`提示詞「${name}」已建立`, 'success');
+        loadPrompts();
+      } catch (e) {
+        errEl.textContent = e.message;
+        errEl.classList.remove('hidden');
+      }
+    }
+
+    // ── Edit prompt modal ─────────────────────────────────────────────
+
+    function openPromptEditModal(id) {
+      const p = _promptsCache[id];
+      document.getElementById('prompt-edit-id').value = id;
+      document.getElementById('prompt-edit-name').value = p ? p.name : '';
+      document.getElementById('prompt-edit-content').value = p ? p.content : '';
+      document.getElementById('prompt-edit-error').classList.add('hidden');
+      document.getElementById('prompt-edit-modal').classList.remove('hidden');
+      setTimeout(() => document.getElementById('prompt-edit-name').focus(), 50);
+    }
+    function closePromptEditModal() {
+      document.getElementById('prompt-edit-modal').classList.add('hidden');
+    }
+
+    async function submitPromptEdit() {
+      const id = document.getElementById('prompt-edit-id').value;
+      const name = document.getElementById('prompt-edit-name').value.trim();
+      const content = document.getElementById('prompt-edit-content').value.trim();
+      const errEl = document.getElementById('prompt-edit-error');
+      errEl.classList.add('hidden');
+
+      if (!name) { errEl.textContent = '請輸入名稱'; errEl.classList.remove('hidden'); return; }
+      if (!content.includes('{context}')) {
+        errEl.textContent = '內容必須包含 {context} 佔位符';
+        errEl.classList.remove('hidden'); return;
+      }
+
+      try {
+        const res = await fetch(`${API}/admin/system-prompts/${id}`, {
+          method: 'PUT',
+          headers: { ...authHeader(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, content }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(parseDetail(data.detail) || '更新失敗');
+        closePromptEditModal();
+        showToast('提示詞已更新', 'success');
+        loadPrompts();
+      } catch (e) {
+        errEl.textContent = e.message;
+        errEl.classList.remove('hidden');
+      }
+    }
+
     // Close modals on backdrop click
-    ['create-modal','pwd-modal','max-sessions-modal','del-modal'].forEach(id => {
+    ['create-modal','pwd-modal','max-sessions-modal','del-modal','prompt-create-modal','prompt-edit-modal'].forEach(id => {
       document.getElementById(id).addEventListener('click', function(e) {
         if (e.target === this) this.classList.add('hidden');
       });
@@ -545,6 +820,7 @@
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
         closeCreateModal(); closePwdModal(); closeMaxSessionsModal(); closeDelModal();
+        closePromptCreateModal(); closePromptEditModal();
       }
     });
 
